@@ -224,7 +224,7 @@ export default function LandingPage() {
                     <ArrowRight className="h-4 w-4" />
                   </Link>
                   <Link
-                    href="/dashboard/interviews/live?type=Technical&role=Backend+Developer&questions=3"
+                    href="/dashboard/interviews/live?demo=1&type=Technical&role=Backend+Developer&questions=3"
                     className="inline-flex h-11 items-center justify-center gap-2 rounded-lg border border-border bg-surface px-5 text-sm font-medium text-foreground hover:bg-surface-muted transition-colors"
                   >
                     <Play className="h-3.5 w-3.5 text-primary-text" />
@@ -369,7 +369,7 @@ export default function LandingPage() {
                   <span className="rounded-md bg-surface-muted px-2.5 py-1">Resume-aware prompts</span>
                 </div>
                 <Link
-                  href="/dashboard/interviews/live?type=Technical&role=Software+Engineer&questions=3"
+                  href="/dashboard/interviews/live?demo=1&type=Technical&role=Software+Engineer&questions=3"
                   className="text-xs font-medium text-primary-text hover:underline inline-flex items-center gap-1"
                 >
                   Open studio <ArrowRight className="h-3.5 w-3.5" />
