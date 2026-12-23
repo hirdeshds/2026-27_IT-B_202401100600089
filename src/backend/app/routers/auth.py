@@ -1,5 +1,14 @@
+import asyncio
 from datetime import datetime, timezone
+from email.message import EmailMessage
+import logging
+import secrets
+import smtplib
+from bson import ObjectId
 from fastapi import APIRouter, Depends, HTTPException, status
+
+from app.config import get_settings
+from app.core.rate_limit import rate_limit
 from app.core.security import (
     create_access_token,
     get_current_user,
@@ -7,17 +16,60 @@ from app.core.security import (
     verify_password,
 )
 from app.db.mongo import get_db
+from app.db.redis_client import cache_get_json, cache_set_json, get_redis
 from app.models.schemas import (
     AuthResponse,
     ForgotPasswordRequest,
     LoginRequest,
+    ResetPasswordRequest,
     SignUpRequest,
 )
 
 router = APIRouter(prefix="/api/auth", tags=["Authentication"])
 
 
-@router.post("/signup", response_model=AuthResponse, status_code=status.HTTP_201_CREATED)
+logger = logging.getLogger("interviewai.auth")
+
+
+def _send_reset_email(to_email: str, reset_url: str) -> None:
+    settings = get_settings()
+    if not settings.SMTP_HOST or not settings.SMTP_USER or not settings.SMTP_PASSWORD:
+        logger.error("SMTP is not configured in src/backend/.env")
+        raise HTTPException(
+            status_code=503,
+            detail="Email delivery is temporarily unavailable. Please try again later.",
+        )
+
+    msg = EmailMessage()
+    msg["Subject"] = "Reset your InterviewAI password"
+    msg["From"] = settings.SMTP_FROM_EMAIL or settings.SMTP_USER
+    msg["To"] = to_email
+    msg.set_content(
+        f"Hello,\n\n"
+        f"Use the link below to reset your InterviewAI password (valid for 15 minutes):\n\n"
+        f"{reset_url}\n\n"
+        f"If you did not request this, you can safely ignore this email.\n"
+    )
+
+    try:
+        if settings.SMTP_PORT == 465:
+            with smtplib.SMTP_SSL(settings.SMTP_HOST, settings.SMTP_PORT, timeout=10) as server:
+                server.login(settings.SMTP_USER, settings.SMTP_PASSWORD)
+                server.send_message(msg)
+        else:
+            with smtplib.SMTP(settings.SMTP_HOST, settings.SMTP_PORT, timeout=10) as server:
+                server.starttls()
+                server.login(settings.SMTP_USER, settings.SMTP_PASSWORD)
+                server.send_message(msg)
+    except Exception as exc:
+        logger.exception("SMTP delivery failed: %s", exc)
+        raise HTTPException(
+            status_code=502,
+            detail="We couldn't send the reset email right now. Please try again shortly.",
+        ) from exc
+
+
+@router.post("/signup", response_model=AuthResponse, status_code=status.HTTP_201_CREATED, dependencies=[Depends(rate_limit(15, 60))])
 async def signup(payload: SignUpRequest):
     db = get_db()
     existing = await db.users.find_one({"email": payload.email.lower()})
@@ -53,7 +105,7 @@ async def signup(payload: SignUpRequest):
     }
 
 
-@router.post("/login", response_model=AuthResponse)
+@router.post("/login", dependencies=[Depends(rate_limit(20, 60))])
 async def login(payload: LoginRequest):
     db = get_db()
     user = await db.users.find_one({"email": payload.email.lower()})
@@ -61,10 +113,31 @@ async def login(payload: LoginRequest):
         raise HTTPException(status_code=401, detail="Invalid email or password.")
 
     user_id = str(user["_id"])
+    deletion_cancelled = False
+    execute_at = user.get("deletion_execute_at")
+    if execute_at is not None:
+        now = datetime.now(timezone.utc)
+        if execute_at.tzinfo is None:
+            execute_at = execute_at.replace(tzinfo=timezone.utc)
+        if now >= execute_at:
+            await db.interviews.delete_many({"user_id": user_id})
+            await db.resumes.delete_many({"user_id": user_id})
+            await db.users.delete_one({"_id": user["_id"]})
+            raise HTTPException(
+                status_code=401,
+                detail="This account has been permanently deleted.",
+            )
+        await db.users.update_one(
+            {"_id": user["_id"]},
+            {"$unset": {"deletion_scheduled_at": "", "deletion_execute_at": ""}},
+        )
+        deletion_cancelled = True
+
     token = create_access_token(user_id)
     return {
         "access_token": token,
         "token_type": "bearer",
+        "deletion_cancelled": deletion_cancelled,
         "user": {
             "id": user_id,
             "name": user["name"],
@@ -74,11 +147,49 @@ async def login(payload: LoginRequest):
     }
 
 
-@router.post("/forgot-password")
+@router.post("/forgot-password", dependencies=[Depends(rate_limit(5, 60))])
 async def forgot_password(payload: ForgotPasswordRequest):
+    db = get_db()
+    email = payload.email.lower()
+    user = await db.users.find_one({"email": email})
+    if not user:
+        return {
+            "message": f"If an account exists for {payload.email}, password reset instructions have been sent."
+        }
+
+    token = secrets.token_urlsafe(32)
+    await cache_set_json(
+        f"pwd_reset:{token}",
+        {"user_id": str(user["_id"]), "email": email},
+        ttl_seconds=900,
+    )
+
+    settings = get_settings()
+    reset_url = f"{settings.FRONTEND_URL.rstrip('/')}/reset-password?token={token}"
+    await asyncio.to_thread(_send_reset_email, email, reset_url)
+
     return {
-        "message": f"If an account exists for {payload.email}, password reset instructions have been queued."
+        "message": f"Password reset link sent to {email}."
     }
+
+
+@router.post("/reset-password")
+async def reset_password(payload: ResetPasswordRequest):
+    cache_key = f"pwd_reset:{payload.token}"
+    data = await cache_get_json(cache_key)
+    if not data:
+        raise HTTPException(
+            status_code=400,
+            detail="Reset link is invalid or has expired.",
+        )
+
+    db = get_db()
+    await db.users.update_one(
+        {"_id": ObjectId(data["user_id"])},
+        {"$set": {"password_hash": hash_password(payload.new_password)}},
+    )
+    await get_redis().delete(cache_key)
+    return {"message": "Password updated successfully. You can now sign in."}
 
 
 @router.get("/me")

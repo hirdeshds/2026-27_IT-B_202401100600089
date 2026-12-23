@@ -16,6 +16,18 @@ export function clearAuthToken(): void {
   localStorage.removeItem("interviewai-token");
 }
 
+function friendlyStatusMessage(status: number, serverDetail?: string): string {
+  if (status === 401) return "Your session has expired. Please sign in again.";
+  if (status === 403) return "You do not have permission to perform this action.";
+  if (status === 404) return "We could not find what you were looking for.";
+  if (status === 429) return "Too many requests. Please wait a moment and try again.";
+  if (status >= 500) return "Something went wrong on our end. Please try again shortly.";
+  if (serverDetail && serverDetail.length < 140 && !serverDetail.includes("Traceback")) {
+    return serverDetail;
+  }
+  return "Unable to complete your request. Please try again.";
+}
+
 export async function apiRequest<T>(
   path: string,
   options: RequestInit = {}
@@ -29,14 +41,19 @@ export async function apiRequest<T>(
     headers.set("Content-Type", "application/json");
   }
 
-  const res = await fetch(`${API_BASE}${path}`, {
-    ...options,
-    headers,
-  });
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE}${path}`, {
+      ...options,
+      headers,
+    });
+  } catch {
+    throw new Error("Unable to connect to the server. Please check your internet connection and try again.");
+  }
 
   if (!res.ok) {
-    const err = await res.json().catch(() => ({ detail: res.statusText }));
-    throw new Error(err.detail || `Request failed (${res.status})`);
+    const err = await res.json().catch(() => ({}));
+    throw new Error(friendlyStatusMessage(res.status, err?.detail));
   }
   return res.json() as Promise<T>;
 }

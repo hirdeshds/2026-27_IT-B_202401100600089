@@ -17,10 +17,19 @@ class Settings(BaseSettings):
 
     COHERE_API_KEY: str = ""
     COHERE_MODEL: str = "command-a-03-2025"
+    COHERE_EMBED_MODEL: str = "embed-english-v3.0"
 
     JWT_SECRET_KEY: str = "change-this-to-a-long-random-secret-key"
     JWT_ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 1440
+
+    # --- Email / SMTP (Password Reset) ---
+    FRONTEND_URL: str = "http://localhost:3000"
+    SMTP_HOST: str = ""
+    SMTP_PORT: int = 587
+    SMTP_USER: str = ""
+    SMTP_PASSWORD: str = ""
+    SMTP_FROM_EMAIL: str = ""
 
     model_config = SettingsConfigDict(
         env_file=".env",

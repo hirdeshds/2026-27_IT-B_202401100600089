@@ -130,7 +130,7 @@ export function AreaLineChart({
           const isHovered = hoverIdx === i;
           return (
             <g
-              key={d.label}
+              key={`${d.label}-${i}`}
               onMouseEnter={() => setHoverIdx(i)}
               onMouseLeave={() => setHoverIdx(null)}
               className="cursor-pointer"
@@ -273,7 +273,7 @@ export function GroupedBarChart({
         const h1 = Math.max(4, ((d.technical - 40) / 60) * plotH);
         const h2 = Math.max(4, ((d.behavioral - 40) / 60) * plotH);
         return (
-          <g key={d.label}>
+          <g key={`${d.label}-${i}`}>
             <rect
               x={cx - barW - 2}
               y={padTop + plotH - h1}

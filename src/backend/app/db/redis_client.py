@@ -9,7 +9,12 @@ _redis: aioredis.Redis | None = None
 async def connect_redis() -> None:
     global _redis
     settings = get_settings()
-    _redis = aioredis.from_url(settings.REDIS_URL, decode_responses=True)
+    _redis = aioredis.from_url(
+        settings.REDIS_URL,
+        decode_responses=True,
+        max_connections=100,
+        health_check_interval=30,
+    )
     await _redis.ping()
 
 
@@ -27,19 +32,28 @@ def get_redis() -> aioredis.Redis:
 
 
 async def cache_get_json(key: str) -> Any | None:
-    client = get_redis()
-    raw = await client.get(key)
-    return json.loads(raw) if raw else None
+    try:
+        client = get_redis()
+        raw = await client.get(key)
+        return json.loads(raw) if raw else None
+    except Exception:
+        return None
 
 
 async def cache_set_json(key: str, value: Any, ttl_seconds: int | None = None) -> None:
-    client = get_redis()
-    ttl = ttl_seconds or get_settings().CACHE_TTL_SECONDS
-    await client.set(key, json.dumps(value, default=str), ex=ttl)
+    try:
+        client = get_redis()
+        ttl = ttl_seconds or get_settings().CACHE_TTL_SECONDS
+        await client.set(key, json.dumps(value, default=str), ex=ttl)
+    except Exception:
+        pass
 
 
 async def cache_delete_pattern(pattern: str) -> None:
-    client = get_redis()
-    keys = [k async for k in client.scan_iter(match=pattern)]
-    if keys:
-        await client.delete(*keys)
+    try:
+        client = get_redis()
+        keys = [k async for k in client.scan_iter(match=pattern)]
+        if keys:
+            await client.delete(*keys)
+    except Exception:
+        pass

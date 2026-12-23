@@ -8,7 +8,7 @@ SRC_ROOT = Path(__file__).resolve().parents[3]
 if str(SRC_ROOT) not in sys.path:
     sys.path.append(str(SRC_ROOT))
 
-from ai_engine import CohereInterviewEngine, extract_resume_text
+from ai_engine import CohereInterviewEngine, ResumeRAGPipeline, extract_resume_text
 from app.config import get_settings
 from app.core.security import get_current_user
 from app.db.mongo import get_db
@@ -42,7 +42,6 @@ async def analyze_resume(
             detail="Provide either a PDF/DOCX resume file or resume text.",
         )
 
-    # Fast Redis cache key by content hash + role + JD
     digest = hashlib.sha256(
         f"{user_id}:{target_role}:{job_description}:{extracted_text}".encode("utf-8")
     ).hexdigest()[:16]
@@ -52,6 +51,17 @@ async def analyze_resume(
         return {**cached, "cached": True}
 
     settings = get_settings()
+    rag = ResumeRAGPipeline(
+        api_key=settings.COHERE_API_KEY,
+        embed_model=settings.COHERE_EMBED_MODEL,
+    )
+    rag_chunks = await rag.index_resume(extracted_text)
+    retrieved_chunks = await rag.retrieve_relevant_chunks(
+        query=f"{target_role}\n{job_description}",
+        indexed_chunks=rag_chunks,
+        top_k=4,
+    )
+
     engine = CohereInterviewEngine(
         api_key=settings.COHERE_API_KEY, model=settings.COHERE_MODEL
     )
@@ -59,6 +69,7 @@ async def analyze_resume(
         resume_text=extracted_text,
         job_description=job_description,
         target_role=target_role,
+        retrieved_chunks=retrieved_chunks,
     )
 
     doc = {
@@ -67,23 +78,28 @@ async def analyze_resume(
         "target_role": target_role,
         "job_description": job_description,
         "resume_text": extracted_text,
+        "rag_chunks": rag_chunks,
         **analysis,
         "created_at": datetime.now(timezone.utc),
     }
     db = get_db()
     res = await db.resumes.insert_one(doc)
-    doc["id"] = str(res.inserted_id)
-    doc.pop("_id", None)
 
-    await cache_set_json(cache_key, doc)
-    return {**doc, "cached": False}
+    # Return clean response without embedding vectors
+    response_doc = {k: v for k, v in doc.items() if k not in ("_id", "rag_chunks")}
+    response_doc["id"] = str(res.inserted_id)
+
+    await cache_set_json(cache_key, response_doc)
+    return {**response_doc, "cached": False}
 
 
 @router.get("/latest")
 async def get_latest_resume(current_user: dict = Depends(get_current_user)):
     db = get_db()
     doc = await db.resumes.find_one(
-        {"user_id": current_user["id"]}, sort=[("created_at", -1)]
+        {"user_id": current_user["id"]},
+        {"rag_chunks": 0},
+        sort=[("created_at", -1)],
     )
     if not doc:
         return None
