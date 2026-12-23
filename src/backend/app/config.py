@@ -17,6 +17,7 @@ class Settings(BaseSettings):
 
     COHERE_API_KEY: str = ""
     COHERE_MODEL: str = "command-a-03-2025"
+    COHERE_EMBED_MODEL: str = "embed-english-v3.0"
 
     JWT_SECRET_KEY: str = "change-this-to-a-long-random-secret-key"
     JWT_ALGORITHM: str = "HS256"

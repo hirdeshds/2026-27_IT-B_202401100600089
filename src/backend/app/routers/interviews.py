@@ -10,7 +10,7 @@ SRC_ROOT = Path(__file__).resolve().parents[3]
 if str(SRC_ROOT) not in sys.path:
     sys.path.append(str(SRC_ROOT))
 
-from ai_engine import CohereInterviewEngine, compute_communication_metrics
+from ai_engine import CohereInterviewEngine, ResumeRAGPipeline, compute_communication_metrics
 from app.config import get_settings
 from app.core.rate_limit import rate_limit
 from app.core.security import get_current_user
@@ -40,13 +40,26 @@ async def start_interview(
 ):
     db = get_db()
     user_id = current_user["id"]
-    resume_text = None
+    resume_context_chunks: list[str] | None = None
+    settings = get_settings()
     if payload.use_resume:
         latest_resume = await db.resumes.find_one(
             {"user_id": user_id}, sort=[("created_at", -1)]
         )
         if latest_resume:
-            resume_text = latest_resume.get("resume_text")
+            rag_chunks = latest_resume.get("rag_chunks") or []
+            if rag_chunks:
+                rag = ResumeRAGPipeline(
+                    api_key=settings.COHERE_API_KEY,
+                    embed_model=settings.COHERE_EMBED_MODEL,
+                )
+                resume_context_chunks = await rag.retrieve_relevant_chunks(
+                    query=f"{payload.role} {payload.category} {payload.difficulty}",
+                    indexed_chunks=rag_chunks,
+                    top_k=4,
+                )
+            elif latest_resume.get("resume_text"):
+                resume_context_chunks = [latest_resume["resume_text"][:1800]]
 
     engine = _engine()
     questions = await engine.generate_questions(
@@ -55,7 +68,7 @@ async def start_interview(
         experience_level=payload.experience_level,
         difficulty=payload.difficulty,
         count=payload.question_count,
-        resume_text=resume_text,
+        resume_context_chunks=resume_context_chunks,
     )
 
     now = datetime.now(timezone.utc)
