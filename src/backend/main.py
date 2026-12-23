@@ -5,7 +5,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.config import get_settings
 from app.db.mongo import close_mongo, connect_mongo, get_db
 from app.db.redis_client import close_redis, connect_redis, get_redis
-from app.routers import analytics, auth, dashboard, interviews, resume, settings
+from app.routers import analytics, auth, dashboard, interviews, resume, settings, webrtc
 
 
 @asynccontextmanager
@@ -40,6 +40,7 @@ app.include_router(interviews.router)
 app.include_router(resume.router)
 app.include_router(analytics.router)
 app.include_router(settings.router)
+app.include_router(webrtc.router)
 
 
 @app.get("/health", tags=["Health"])
