@@ -46,7 +46,7 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Build Next.js for Cloudflare
+      - name: Build Next.js Static Export for Cloudflare Pages
         env:
           NEXT_PUBLIC_API_URL: ${{ vars.NEXT_PUBLIC_API_URL }}
         run: npm run build
@@ -60,4 +60,4 @@ jobs:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           workingDirectory: src/frontend
-          command: pages deploy .next --project-name=interviewai-frontend
+          command: pages deploy out --project-name=interviewai-frontend

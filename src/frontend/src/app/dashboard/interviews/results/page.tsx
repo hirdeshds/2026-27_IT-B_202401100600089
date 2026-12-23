@@ -1,8 +1,8 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 import {
   Download,
   RotateCcw,
@@ -27,8 +27,9 @@ import { apiRequest } from "@/lib/api";
 import { generateInterviewReportPdf, type PdfExportOptions } from "@/lib/pdf-report";
 import type { InterviewReport } from "@/lib/types";
 
-export default function InterviewResultsPage() {
-  const params = useParams<{ id: string }>();
+function InterviewResultsContent() {
+  const searchParams = useSearchParams();
+  const id = searchParams.get("id");
   const { toast } = useToast();
   const [record, setRecord] = useState<InterviewReport | null>(null);
   const [loading, setLoading] = useState(true);
@@ -44,16 +45,20 @@ export default function InterviewResultsPage() {
   });
 
   useEffect(() => {
-    if (!params?.id) return;
+    if (!id) {
+      setLoading(false);
+      setError("No interview session ID provided.");
+      return;
+    }
     setLoading(true);
-    apiRequest<InterviewReport>(`/api/interviews/${params.id}`)
+    apiRequest<InterviewReport>(`/api/interviews/${id}`)
       .then((res) => {
         setRecord(res);
         setExpandedQ(res.questions?.[0]?.id || null);
       })
       .catch((err) => setError(err instanceof Error ? err.message : "Report not found."))
       .finally(() => setLoading(false));
-  }, [params?.id]);
+  }, [id]);
 
   if (loading) {
     return (
@@ -329,7 +334,6 @@ export default function InterviewResultsPage() {
         </div>
       </Card>
 
-      {/* Interactive PDF Export Modal */}
       <Modal
         open={exportOpen}
         onClose={() => setExportOpen(false)}
@@ -400,5 +404,13 @@ export default function InterviewResultsPage() {
         </div>
       </Modal>
     </div>
+  );
+}
+
+export default function InterviewResultsPage() {
+  return (
+    <Suspense fallback={<Skeleton className="h-64 w-full" />}>
+      <InterviewResultsContent />
+    </Suspense>
   );
 }
