@@ -277,7 +277,7 @@ function LiveInterviewContent() {
           description: "Your diagnostic report is ready.",
           type: "success",
         });
-        router.push(`/dashboard/interviews/results/${sessionId}`);
+        router.push(`/dashboard/interviews/results?id=${sessionId}`);
       }
     } catch (err) {
       setAiState("ready");
@@ -301,7 +301,7 @@ function LiveInterviewContent() {
     }
     try {
       await apiRequest(`/api/interviews/${sessionId}/complete`, { method: "POST" });
-      router.push(`/dashboard/interviews/results/${sessionId}`);
+      router.push(`/dashboard/interviews/results?id=${sessionId}`);
     } catch {
       router.push("/dashboard/interviews");
     }

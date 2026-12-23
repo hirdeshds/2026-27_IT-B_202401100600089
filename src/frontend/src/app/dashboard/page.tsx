@@ -328,7 +328,7 @@ export default function DashboardOverviewPage() {
                           <Badge variant="success">{item.status}</Badge>
                         </td>
                         <td className="px-5 py-3.5 text-right">
-                          <Link href={`/dashboard/interviews/results/${item.id}`}>
+                          <Link href={`/dashboard/interviews/results?id=${item.id}`}>
                             <Button variant="ghost" size="sm">
                               View Report
                             </Button>

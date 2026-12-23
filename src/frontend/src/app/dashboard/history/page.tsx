@@ -212,7 +212,7 @@ export default function InterviewHistoryPage() {
                     </td>
                     <td className="px-5 py-4 text-right whitespace-nowrap">
                       <div className="inline-flex items-center gap-1.5">
-                        <Link href={`/dashboard/interviews/results/${item.id}`}>
+                        <Link href={`/dashboard/interviews/results?id=${item.id}`}>
                           <Button
                             variant="outline"
                             size="sm"
