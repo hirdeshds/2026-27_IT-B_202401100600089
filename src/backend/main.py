@@ -1,20 +1,31 @@
 from contextlib import asynccontextmanager
-from fastapi import FastAPI
+import logging
+from fastapi import FastAPI, Request, Response, status
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+
+logger = logging.getLogger("interviewai")
 
 from app.config import get_settings
 from app.db.mongo import close_mongo, connect_mongo, get_db
 from app.db.redis_client import close_redis, connect_redis, get_redis
 from app.routers import analytics, auth, dashboard, interviews, resume, settings, webrtc
 
+_shutting_down = False
+
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    global _shutting_down
+    _shutting_down = False
     await connect_mongo()
     await connect_redis()
     try:
         yield
     finally:
+        # Mark readiness probe unhealthy first so load balancers drain traffic cleanly
+        _shutting_down = True
         await close_redis()
         await close_mongo()
 
@@ -43,8 +54,35 @@ app.include_router(settings.router)
 app.include_router(webrtc.router)
 
 
-@app.get("/health", tags=["Health"])
-async def health_check():
+@app.exception_handler(RequestValidationError)
+async def validation_exception_handler(_request: Request, exc: RequestValidationError):
+    logger.warning("Validation error: %s", exc.errors())
+    return JSONResponse(
+        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        content={"detail": "Please check your input and try again."},
+    )
+
+
+@app.exception_handler(Exception)
+async def unhandled_exception_handler(_request: Request, exc: Exception):
+    logger.exception("Unhandled server error: %s", exc)
+    return JSONResponse(
+        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+        content={"detail": "Something went wrong on our end. Please try again shortly."},
+    )
+
+
+@app.get("/health/live", tags=["Health"])
+async def liveness_probe():
+    return {"status": "alive"}
+
+
+@app.get("/health/ready", tags=["Health"])
+async def readiness_probe(response: Response):
+    if _shutting_down:
+        response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+        return {"status": "draining"}
+
     db_ok = False
     redis_ok = False
     try:
@@ -59,10 +97,21 @@ async def health_check():
     except Exception:
         redis_ok = False
 
+    if not (db_ok and redis_ok):
+        response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+
     return {
-        "status": "ok" if (db_ok and redis_ok) else "degraded",
+        "status": "ready" if (db_ok and redis_ok) else "degraded",
         "mongodb": db_ok,
         "redis": redis_ok,
+    }
+
+
+@app.get("/health", tags=["Health"])
+async def health_check(response: Response):
+    ready = await readiness_probe(response)
+    return {
+        **ready,
         "llm_provider": "cohere",
         "cohere_configured": bool(
             app_settings.COHERE_API_KEY

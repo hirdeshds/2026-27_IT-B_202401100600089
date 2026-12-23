@@ -1,11 +1,14 @@
+import asyncio
 from datetime import datetime, timezone
 from email.message import EmailMessage
+import logging
 import secrets
 import smtplib
 from bson import ObjectId
 from fastapi import APIRouter, Depends, HTTPException, status
 
 from app.config import get_settings
+from app.core.rate_limit import rate_limit
 from app.core.security import (
     create_access_token,
     get_current_user,
@@ -25,15 +28,16 @@ from app.models.schemas import (
 router = APIRouter(prefix="/api/auth", tags=["Authentication"])
 
 
+logger = logging.getLogger("interviewai.auth")
+
+
 def _send_reset_email(to_email: str, reset_url: str) -> None:
     settings = get_settings()
     if not settings.SMTP_HOST or not settings.SMTP_USER or not settings.SMTP_PASSWORD:
+        logger.error("SMTP is not configured in src/backend/.env")
         raise HTTPException(
             status_code=503,
-            detail=(
-                "Email delivery (SMTP) is not configured. Set SMTP_HOST, SMTP_USER, "
-                "and SMTP_PASSWORD in src/backend/.env to send reset emails."
-            ),
+            detail="Email delivery is temporarily unavailable. Please try again later.",
         )
 
     msg = EmailMessage()
@@ -58,13 +62,14 @@ def _send_reset_email(to_email: str, reset_url: str) -> None:
                 server.login(settings.SMTP_USER, settings.SMTP_PASSWORD)
                 server.send_message(msg)
     except Exception as exc:
+        logger.exception("SMTP delivery failed: %s", exc)
         raise HTTPException(
             status_code=502,
-            detail=f"Failed to send reset email via SMTP: {exc}",
+            detail="We couldn't send the reset email right now. Please try again shortly.",
         ) from exc
 
 
-@router.post("/signup", response_model=AuthResponse, status_code=status.HTTP_201_CREATED)
+@router.post("/signup", response_model=AuthResponse, status_code=status.HTTP_201_CREATED, dependencies=[Depends(rate_limit(15, 60))])
 async def signup(payload: SignUpRequest):
     db = get_db()
     existing = await db.users.find_one({"email": payload.email.lower()})
@@ -100,7 +105,7 @@ async def signup(payload: SignUpRequest):
     }
 
 
-@router.post("/login", response_model=AuthResponse)
+@router.post("/login", response_model=AuthResponse, dependencies=[Depends(rate_limit(20, 60))])
 async def login(payload: LoginRequest):
     db = get_db()
     user = await db.users.find_one({"email": payload.email.lower()})
@@ -121,7 +126,7 @@ async def login(payload: LoginRequest):
     }
 
 
-@router.post("/forgot-password")
+@router.post("/forgot-password", dependencies=[Depends(rate_limit(5, 60))])
 async def forgot_password(payload: ForgotPasswordRequest):
     db = get_db()
     email = payload.email.lower()
@@ -140,7 +145,7 @@ async def forgot_password(payload: ForgotPasswordRequest):
 
     settings = get_settings()
     reset_url = f"{settings.FRONTEND_URL.rstrip('/')}/reset-password?token={token}"
-    _send_reset_email(email, reset_url)
+    await asyncio.to_thread(_send_reset_email, email, reset_url)
 
     return {
         "message": f"Password reset link sent to {email}."

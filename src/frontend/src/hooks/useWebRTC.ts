@@ -131,11 +131,14 @@ export function useWebRTC(sessionId: string | null) {
       setStatus("ready");
     } catch (err) {
       setStatus("error");
-      setError(
-        err instanceof Error
-          ? err.message
-          : "Camera or microphone permission denied."
-      );
+      const name = err instanceof Error ? err.name : "";
+      if (name === "NotAllowedError" || name === "PermissionDeniedError") {
+        setError("Camera or microphone permission was denied. You can continue using text responses.");
+      } else if (name === "NotFoundError") {
+        setError("No camera or microphone was found on this device. You can continue using text responses.");
+      } else {
+        setError("Could not start video call. You can continue using text responses.");
+      }
     }
   }, [sessionId]);
 
