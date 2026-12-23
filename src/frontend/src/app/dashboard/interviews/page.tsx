@@ -16,13 +16,14 @@ import {
 } from "lucide-react";
 import { Card } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
-import { Badge } from "@/components/ui/Badge";
+import { useToast } from "@/components/providers/ToastProvider";
+import { apiRequest } from "@/lib/api";
 import type {
   InterviewCategory,
   JobRole,
   ExperienceLevel,
   DifficultyLevel,
-} from "@/lib/demo-data";
+} from "@/lib/types";
 
 const INTERVIEW_TYPES: {
   value: InterviewCategory;
@@ -68,42 +69,66 @@ const DURATIONS = [15, 30, 45, 60];
 
 export default function InterviewSetupPage() {
   const router = useRouter();
+  const { toast } = useToast();
   const [interviewType, setInterviewType] = useState<InterviewCategory>("Technical");
   const [role, setRole] = useState<JobRole>("Software Engineer");
   const [experience, setExperience] = useState<ExperienceLevel>("Intermediate");
   const [difficulty, setDifficulty] = useState<DifficultyLevel>("Medium");
   const [questions, setQuestions] = useState<number>(5);
   const [duration, setDuration] = useState<number>(30);
-  const [useResume, setUseResume] = useState<boolean>(true);
+  const [useResume, setUseResume] = useState<boolean>(false);
+  const [starting, setStarting] = useState(false);
 
-  const handleStart = () => {
-    const params = new URLSearchParams({
-      type: interviewType,
-      role,
-      level: experience,
-      difficulty,
-      questions: String(questions),
-      duration: String(duration),
-      resume: String(useResume),
-    });
-    router.push(`/dashboard/interviews/live?${params.toString()}`);
+  const handleStart = async () => {
+    setStarting(true);
+    try {
+      const res = await apiRequest<{
+        session_id: string;
+        questions: { id: string; question: string; topic: string }[];
+      }>("/api/interviews/start", {
+        method: "POST",
+        body: JSON.stringify({
+          category: interviewType,
+          role,
+          experience_level: experience,
+          difficulty,
+          question_count: questions,
+          duration_minutes: duration,
+          use_resume: useResume,
+        }),
+      });
+      sessionStorage.setItem(
+        `live_session_${res.session_id}`,
+        JSON.stringify({
+          session_id: res.session_id,
+          category: interviewType,
+          role,
+          questions: res.questions,
+        })
+      );
+      router.push(`/dashboard/interviews/live?sessionId=${res.session_id}`);
+    } catch (err) {
+      toast({
+        title: "Could not start interview",
+        description: err instanceof Error ? err.message : "Sign in and check backend connection.",
+        type: "error",
+      });
+    } finally {
+      setStarting(false);
+    }
   };
 
   return (
     <div className="max-w-4xl mx-auto space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
-          <h1 className="text-xl sm:text-2xl font-semibold tracking-tight">
-            Configure Mock Interview
-          </h1>
-          <p className="mt-1 text-sm text-[#64748B] dark:text-[#94A3B8]">
-            Customize your session parameters for targeted AI questioning and scoring.
-          </p>
-        </div>
-        <Badge variant="indigo">Interactive Setup</Badge>
+      <div>
+        <h1 className="font-display text-xl sm:text-2xl font-semibold tracking-tight">
+          Configure Mock Interview
+        </h1>
+        <p className="mt-1 text-sm text-muted-foreground">
+          Customize your session parameters for Cohere AI question generation and scoring.
+        </p>
       </div>
 
-      {/* 1. Interview Type */}
       <Card padding="lg">
         <h2 className="text-sm font-semibold mb-3">1. Interview Type</h2>
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -117,31 +142,26 @@ export default function InterviewSetupPage() {
                 onClick={() => setInterviewType(t.value)}
                 className={`text-left rounded-xl border p-4 transition-all cursor-pointer ${
                   active
-                    ? "border-[#5546E8] bg-[#5546E8]/5 ring-1 ring-[#5546E8]/30"
-                    : "border-[#E2E8F0] dark:border-[#1E293B] hover:border-[#CBD5E1] dark:hover:border-[#334155]"
+                    ? "border-primary bg-primary-soft ring-1 ring-primary/30"
+                    : "border-border hover:border-border-strong"
                 }`}
               >
                 <div className="flex items-center justify-between">
-                  <Icon
-                    className={`h-4 w-4 ${
-                      active ? "text-[#5546E8]" : "text-[#64748B]"
-                    }`}
-                  />
+                  <Icon className={`h-4 w-4 ${active ? "text-primary-text" : "text-muted-foreground"}`} />
                   {active && (
-                    <span className="flex h-4 w-4 items-center justify-center rounded-full bg-[#5546E8] text-white">
+                    <span className="flex h-4 w-4 items-center justify-center rounded-full bg-primary text-primary-foreground">
                       <Check className="h-2.5 w-2.5" />
                     </span>
                   )}
                 </div>
                 <p className="mt-3 text-sm font-semibold">{t.title}</p>
-                <p className="mt-1 text-xs text-[#64748B] dark:text-[#94A3B8]">{t.desc}</p>
+                <p className="mt-1 text-xs text-muted-foreground">{t.desc}</p>
               </button>
             );
           })}
         </div>
       </Card>
 
-      {/* 2. Target Job Role */}
       <Card padding="lg">
         <h2 className="text-sm font-semibold mb-3">2. Target Job Role</h2>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
@@ -155,22 +175,19 @@ export default function InterviewSetupPage() {
                 onClick={() => setRole(r.value)}
                 className={`text-left rounded-xl border p-3.5 transition-all cursor-pointer ${
                   active
-                    ? "border-[#5546E8] bg-[#5546E8]/5 ring-1 ring-[#5546E8]/30"
-                    : "border-[#E2E8F0] dark:border-[#1E293B] hover:border-[#CBD5E1] dark:hover:border-[#334155]"
+                    ? "border-primary bg-primary-soft ring-1 ring-primary/30"
+                    : "border-border hover:border-border-strong"
                 }`}
               >
-                <Icon
-                  className={`h-4 w-4 ${active ? "text-[#5546E8]" : "text-[#64748B]"}`}
-                />
+                <Icon className={`h-4 w-4 ${active ? "text-primary-text" : "text-muted-foreground"}`} />
                 <p className="mt-2.5 text-sm font-semibold">{r.value}</p>
-                <p className="mt-0.5 text-xs text-[#64748B] dark:text-[#94A3B8]">{r.desc}</p>
+                <p className="mt-0.5 text-xs text-muted-foreground">{r.desc}</p>
               </button>
             );
           })}
         </div>
       </Card>
 
-      {/* 3. Experience Level & Difficulty */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
         <Card padding="lg">
           <h2 className="text-sm font-semibold mb-3">3. Experience Level</h2>
@@ -184,8 +201,8 @@ export default function InterviewSetupPage() {
                   onClick={() => setExperience(lvl)}
                   className={`rounded-lg border py-2.5 px-3 text-xs font-medium transition-all cursor-pointer ${
                     active
-                      ? "border-[#5546E8] bg-[#5546E8] text-white"
-                      : "border-[#E2E8F0] dark:border-[#1E293B] text-[#64748B] dark:text-[#94A3B8] hover:text-[#172033] dark:hover:text-white"
+                      ? "border-primary bg-primary text-primary-foreground"
+                      : "border-border text-muted-foreground hover:text-foreground"
                   }`}
                 >
                   {lvl}
@@ -207,8 +224,8 @@ export default function InterviewSetupPage() {
                   onClick={() => setDifficulty(diff)}
                   className={`rounded-lg border py-2.5 px-3 text-xs font-medium transition-all cursor-pointer ${
                     active
-                      ? "border-[#5546E8] bg-[#5546E8] text-white"
-                      : "border-[#E2E8F0] dark:border-[#1E293B] text-[#64748B] dark:text-[#94A3B8] hover:text-[#172033] dark:hover:text-white"
+                      ? "border-primary bg-primary text-primary-foreground"
+                      : "border-border text-muted-foreground hover:text-foreground"
                   }`}
                 >
                   {diff}
@@ -219,7 +236,6 @@ export default function InterviewSetupPage() {
         </Card>
       </div>
 
-      {/* 4. Questions, Duration & Resume Personalization */}
       <Card padding="lg" className="space-y-5">
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
           <div>
@@ -232,8 +248,8 @@ export default function InterviewSetupPage() {
                   onClick={() => setQuestions(cnt)}
                   className={`rounded-lg border py-2 text-xs font-medium tabular-nums transition-all cursor-pointer ${
                     questions === cnt
-                      ? "border-[#5546E8] bg-[#5546E8]/10 text-[#5546E8] dark:text-[#A5B4FC]"
-                      : "border-[#E2E8F0] dark:border-[#1E293B] text-[#64748B]"
+                      ? "border-primary bg-primary-soft text-primary-text"
+                      : "border-border text-muted-foreground"
                   }`}
                 >
                   {cnt} Qs
@@ -252,8 +268,8 @@ export default function InterviewSetupPage() {
                   onClick={() => setDuration(mins)}
                   className={`rounded-lg border py-2 text-xs font-medium tabular-nums transition-all cursor-pointer ${
                     duration === mins
-                      ? "border-[#5546E8] bg-[#5546E8]/10 text-[#5546E8] dark:text-[#A5B4FC]"
-                      : "border-[#E2E8F0] dark:border-[#1E293B] text-[#64748B]"
+                      ? "border-primary bg-primary-soft text-primary-text"
+                      : "border-border text-muted-foreground"
                   }`}
                 >
                   {mins} min
@@ -263,16 +279,13 @@ export default function InterviewSetupPage() {
           </div>
         </div>
 
-        <div className="flex items-center justify-between rounded-xl border border-[#E2E8F0] dark:border-[#1E293B] bg-[#F8FAFC] dark:bg-[#0B0F19] p-4">
+        <div className="flex items-center justify-between rounded-xl border border-border bg-surface-muted/50 p-4">
           <div className="flex items-start gap-3">
-            <FileCheck2 className="h-5 w-5 text-[#5546E8] mt-0.5" />
+            <FileCheck2 className="h-5 w-5 text-primary-text mt-0.5" />
             <div>
               <p className="text-sm font-medium">Resume-based personalization</p>
-              <p className="text-xs text-[#64748B] dark:text-[#94A3B8]">
-                Tailor follow-up questions to projects and skills in{" "}
-                <span className="font-medium text-[#172033] dark:text-white">
-                  Alex_Morgan_SWE_Resume_2026.pdf
-                </span>
+              <p className="text-xs text-muted-foreground">
+                Tailor questions to your latest analyzed resume stored in MongoDB
               </p>
             </div>
           </div>
@@ -283,7 +296,7 @@ export default function InterviewSetupPage() {
             aria-checked={useResume}
             onClick={() => setUseResume((v) => !v)}
             className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
-              useResume ? "bg-[#5546E8]" : "bg-[#CBD5E1] dark:bg-[#334155]"
+              useResume ? "bg-primary" : "bg-border-strong"
             }`}
           >
             <span
@@ -295,16 +308,16 @@ export default function InterviewSetupPage() {
         </div>
       </Card>
 
-      {/* Summary & Start */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 rounded-xl border border-[#E2E8F0] dark:border-[#1E293B] bg-white dark:bg-[#111827] p-5">
-        <div className="text-xs text-[#64748B] dark:text-[#94A3B8]">
-          <span className="font-semibold text-[#172033] dark:text-[#F8FAFC]">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 rounded-xl border border-border bg-surface p-5">
+        <div className="text-xs text-muted-foreground">
+          <span className="font-semibold text-foreground">
             {interviewType} · {role}
           </span>{" "}
           · {experience} · {difficulty} · {questions} questions ({duration} min)
         </div>
         <Button
           size="lg"
+          loading={starting}
           onClick={handleStart}
           rightIcon={<ArrowRight className="h-4 w-4" />}
         >
