@@ -13,15 +13,18 @@ import {
   Sparkles,
   Clock,
   Mic,
+  FileDown,
 } from "lucide-react";
 import { Card } from "@/components/ui/Card";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { CircularScore } from "@/components/ui/CircularScore";
 import { ProgressBar } from "@/components/ui/ProgressBar";
+import { Modal } from "@/components/ui/Modal";
 import { ErrorState, Skeleton } from "@/components/ui/States";
 import { useToast } from "@/components/providers/ToastProvider";
 import { apiRequest } from "@/lib/api";
+import { generateInterviewReportPdf, type PdfExportOptions } from "@/lib/pdf-report";
 import type { InterviewReport } from "@/lib/types";
 
 export default function InterviewResultsPage() {
@@ -31,6 +34,14 @@ export default function InterviewResultsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [expandedQ, setExpandedQ] = useState<string | null>(null);
+  const [exportOpen, setExportOpen] = useState(false);
+  const [pdfOpts, setPdfOpts] = useState<PdfExportOptions>({
+    includeScores: true,
+    includeAiFeedback: true,
+    includeCommunication: true,
+    includeQuestions: true,
+    includeSuggestedAnswers: true,
+  });
 
   useEffect(() => {
     if (!params?.id) return;
@@ -63,20 +74,18 @@ export default function InterviewResultsPage() {
     );
   }
 
-  const handleDownload = () => {
-    const content = `InterviewAI Report — ${record.title}\nDate: ${record.date_label || ""}\nOverall Score: ${record.score}/100\n\nOverall Assessment:\n${record.ai_feedback?.overall_assessment || ""}`;
-    const blob = new Blob([content], { type: "text/plain;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `${record.id}-report.txt`;
-    a.click();
-    URL.revokeObjectURL(url);
+  const handleDownloadPdf = () => {
+    generateInterviewReportPdf(record, pdfOpts);
+    setExportOpen(false);
     toast({
-      title: "Report downloaded",
-      description: `${record.id}-report.txt saved.`,
+      title: "PDF report downloaded",
+      description: `${record.id}-interview-report.pdf saved.`,
       type: "success",
     });
+  };
+
+  const toggleOpt = (key: keyof PdfExportOptions) => {
+    setPdfOpts((prev) => ({ ...prev, [key]: !prev[key] }));
   };
 
   return (
@@ -98,10 +107,10 @@ export default function InterviewResultsPage() {
           <Button
             variant="outline"
             size="sm"
-            onClick={handleDownload}
+            onClick={() => setExportOpen(true)}
             leftIcon={<Download className="h-3.5 w-3.5" />}
           >
-            Download Report
+            Download PDF
           </Button>
           <Link href="/dashboard/interviews">
             <Button size="sm" leftIcon={<RotateCcw className="h-3.5 w-3.5" />}>
@@ -319,6 +328,77 @@ export default function InterviewResultsPage() {
           })}
         </div>
       </Card>
+
+      {/* Interactive PDF Export Modal */}
+      <Modal
+        open={exportOpen}
+        onClose={() => setExportOpen(false)}
+        title="Export Interview Report (PDF)"
+        description="Choose which sections to include in your downloadable PDF."
+        maxWidth="md"
+      >
+        <div className="space-y-3">
+          {(
+            [
+              {
+                key: "includeScores",
+                label: "Overall & Sub-Scores",
+                desc: "Technical, communication, relevance, and completeness scores",
+              },
+              {
+                key: "includeAiFeedback",
+                label: "AI Feedback & Strengths",
+                desc: "Overall assessment, strengths, and areas for improvement",
+              },
+              {
+                key: "includeCommunication",
+                label: "Measured Communication Metrics",
+                desc: "WPM, response duration, filler word count, and pause analysis",
+              },
+              {
+                key: "includeQuestions",
+                label: "Question-wise Breakdown",
+                desc: `${record.questions.length} question(s) with your answers and AI evaluations`,
+              },
+              {
+                key: "includeSuggestedAnswers",
+                label: "Suggested Better Answers",
+                desc: "Include model reference answers under each question",
+              },
+            ] as { key: keyof PdfExportOptions; label: string; desc: string }[]
+          ).map((item) => (
+            <label
+              key={item.key}
+              className="flex items-start justify-between gap-3 rounded-lg border border-border bg-surface-muted/40 p-3 cursor-pointer hover:border-border-strong"
+            >
+              <div>
+                <p className="text-xs font-semibold text-foreground">{item.label}</p>
+                <p className="text-[11px] text-muted-foreground">{item.desc}</p>
+              </div>
+              <input
+                type="checkbox"
+                checked={pdfOpts[item.key]}
+                onChange={() => toggleOpt(item.key)}
+                disabled={item.key === "includeSuggestedAnswers" && !pdfOpts.includeQuestions}
+                className="mt-0.5 h-4 w-4 accent-primary"
+              />
+            </label>
+          ))}
+        </div>
+
+        <div className="mt-5 flex items-center justify-end gap-2">
+          <Button variant="outline" size="sm" onClick={() => setExportOpen(false)}>
+            Cancel
+          </Button>
+          <Button
+            size="sm"
+            onClick={handleDownloadPdf}
+            leftIcon={<FileDown className="h-3.5 w-3.5" />}
+          >
+            Download PDF
+          </Button>
+        </div>
+      </Modal>
     </div>
   );
 }
