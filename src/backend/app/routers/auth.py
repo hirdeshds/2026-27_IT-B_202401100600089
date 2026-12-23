@@ -1,5 +1,11 @@
 from datetime import datetime, timezone
+from email.message import EmailMessage
+import secrets
+import smtplib
+from bson import ObjectId
 from fastapi import APIRouter, Depends, HTTPException, status
+
+from app.config import get_settings
 from app.core.security import (
     create_access_token,
     get_current_user,
@@ -7,14 +13,55 @@ from app.core.security import (
     verify_password,
 )
 from app.db.mongo import get_db
+from app.db.redis_client import cache_get_json, cache_set_json, get_redis
 from app.models.schemas import (
     AuthResponse,
     ForgotPasswordRequest,
     LoginRequest,
+    ResetPasswordRequest,
     SignUpRequest,
 )
 
 router = APIRouter(prefix="/api/auth", tags=["Authentication"])
+
+
+def _send_reset_email(to_email: str, reset_url: str) -> None:
+    settings = get_settings()
+    if not settings.SMTP_HOST or not settings.SMTP_USER or not settings.SMTP_PASSWORD:
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                "Email delivery (SMTP) is not configured. Set SMTP_HOST, SMTP_USER, "
+                "and SMTP_PASSWORD in src/backend/.env to send reset emails."
+            ),
+        )
+
+    msg = EmailMessage()
+    msg["Subject"] = "Reset your InterviewAI password"
+    msg["From"] = settings.SMTP_FROM_EMAIL or settings.SMTP_USER
+    msg["To"] = to_email
+    msg.set_content(
+        f"Hello,\n\n"
+        f"Use the link below to reset your InterviewAI password (valid for 15 minutes):\n\n"
+        f"{reset_url}\n\n"
+        f"If you did not request this, you can safely ignore this email.\n"
+    )
+
+    try:
+        if settings.SMTP_PORT == 465:
+            with smtplib.SMTP_SSL(settings.SMTP_HOST, settings.SMTP_PORT, timeout=10) as server:
+                server.login(settings.SMTP_USER, settings.SMTP_PASSWORD)
+                server.send_message(msg)
+        else:
+            with smtplib.SMTP(settings.SMTP_HOST, settings.SMTP_PORT, timeout=10) as server:
+                server.starttls()
+                server.login(settings.SMTP_USER, settings.SMTP_PASSWORD)
+                server.send_message(msg)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=502,
+            detail=f"Failed to send reset email via SMTP: {exc}",
+        ) from exc
 
 
 @router.post("/signup", response_model=AuthResponse, status_code=status.HTTP_201_CREATED)
@@ -76,9 +123,47 @@ async def login(payload: LoginRequest):
 
 @router.post("/forgot-password")
 async def forgot_password(payload: ForgotPasswordRequest):
+    db = get_db()
+    email = payload.email.lower()
+    user = await db.users.find_one({"email": email})
+    if not user:
+        return {
+            "message": f"If an account exists for {payload.email}, password reset instructions have been sent."
+        }
+
+    token = secrets.token_urlsafe(32)
+    await cache_set_json(
+        f"pwd_reset:{token}",
+        {"user_id": str(user["_id"]), "email": email},
+        ttl_seconds=900,
+    )
+
+    settings = get_settings()
+    reset_url = f"{settings.FRONTEND_URL.rstrip('/')}/reset-password?token={token}"
+    _send_reset_email(email, reset_url)
+
     return {
-        "message": f"If an account exists for {payload.email}, password reset instructions have been queued."
+        "message": f"Password reset link sent to {email}."
     }
+
+
+@router.post("/reset-password")
+async def reset_password(payload: ResetPasswordRequest):
+    cache_key = f"pwd_reset:{payload.token}"
+    data = await cache_get_json(cache_key)
+    if not data:
+        raise HTTPException(
+            status_code=400,
+            detail="Reset link is invalid or has expired.",
+        )
+
+    db = get_db()
+    await db.users.update_one(
+        {"_id": ObjectId(data["user_id"])},
+        {"$set": {"password_hash": hash_password(payload.new_password)}},
+    )
+    await get_redis().delete(cache_key)
+    return {"message": "Password updated successfully. You can now sign in."}
 
 
 @router.get("/me")
