@@ -105,7 +105,7 @@ async def signup(payload: SignUpRequest):
     }
 
 
-@router.post("/login", response_model=AuthResponse, dependencies=[Depends(rate_limit(20, 60))])
+@router.post("/login", dependencies=[Depends(rate_limit(20, 60))])
 async def login(payload: LoginRequest):
     db = get_db()
     user = await db.users.find_one({"email": payload.email.lower()})
@@ -113,10 +113,31 @@ async def login(payload: LoginRequest):
         raise HTTPException(status_code=401, detail="Invalid email or password.")
 
     user_id = str(user["_id"])
+    deletion_cancelled = False
+    execute_at = user.get("deletion_execute_at")
+    if execute_at is not None:
+        now = datetime.now(timezone.utc)
+        if execute_at.tzinfo is None:
+            execute_at = execute_at.replace(tzinfo=timezone.utc)
+        if now >= execute_at:
+            await db.interviews.delete_many({"user_id": user_id})
+            await db.resumes.delete_many({"user_id": user_id})
+            await db.users.delete_one({"_id": user["_id"]})
+            raise HTTPException(
+                status_code=401,
+                detail="This account has been permanently deleted.",
+            )
+        await db.users.update_one(
+            {"_id": user["_id"]},
+            {"$unset": {"deletion_scheduled_at": "", "deletion_execute_at": ""}},
+        )
+        deletion_cancelled = True
+
     token = create_access_token(user_id)
     return {
         "access_token": token,
         "token_type": "bearer",
+        "deletion_cancelled": deletion_cancelled,
         "user": {
             "id": user_id,
             "name": user["name"],

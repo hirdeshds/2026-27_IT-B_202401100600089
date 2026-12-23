@@ -2,11 +2,12 @@
 
 import React, { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Sun, Moon, Monitor, LogOut, Save } from "lucide-react";
+import { Sun, Moon, Monitor, LogOut, Save, Trash2 } from "lucide-react";
 import { Card } from "@/components/ui/Card";
 import { Input } from "@/components/ui/Input";
 import { Button } from "@/components/ui/Button";
 import { Dropdown } from "@/components/ui/Dropdown";
+import { Modal } from "@/components/ui/Modal";
 import { useTheme, type ThemeMode } from "@/components/providers/ThemeProvider";
 import { useToast } from "@/components/providers/ToastProvider";
 import { apiRequest, clearAuthToken, getAuthToken } from "@/lib/api";
@@ -24,6 +25,10 @@ export default function SettingsPage() {
   const [weeklyDigest, setWeeklyDigest] = useState(true);
   const [saveAudio, setSaveAudio] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
+  const [deletePassword, setDeletePassword] = useState("");
+  const [deleteError, setDeleteError] = useState("");
+  const [deleting, setDeleting] = useState(false);
 
   useEffect(() => {
     if (!getAuthToken()) return;
@@ -219,6 +224,94 @@ export default function SettingsPage() {
           </Button>
         </div>
       </form>
+
+      <Card padding="lg" className="border-error/30 space-y-3">
+        <h2 className="text-base font-semibold text-error">Delete Account</h2>
+        <p className="text-xs text-muted-foreground leading-relaxed">
+          Schedule your account for permanent deletion. Your account and all data will be deleted after 24 hours—signing back in within 24 hours cancels deletion automatically.
+        </p>
+        <div>
+          <Button
+            type="button"
+            variant="danger"
+            size="sm"
+            leftIcon={<Trash2 className="h-3.5 w-3.5" />}
+            onClick={() => {
+              setDeletePassword("");
+              setDeleteError("");
+              setDeleteDialogOpen(true);
+            }}
+          >
+            Delete Account
+          </Button>
+        </div>
+      </Card>
+
+      <Modal
+        open={deleteDialogOpen}
+        onClose={() => setDeleteDialogOpen(false)}
+        title="Confirm account deletion"
+        description="Re-enter your password to schedule permanent deletion in 24 hours. Sign in within 24 hours to cancel."
+        maxWidth="sm"
+      >
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (!deletePassword) {
+              setDeleteError("Please enter your password.");
+              return;
+            }
+            setDeleteError("");
+            setDeleting(true);
+            try {
+              const res = await apiRequest<{ message: string }>(
+                "/api/settings/account/schedule-deletion",
+                {
+                  method: "POST",
+                  body: JSON.stringify({ password: deletePassword }),
+                }
+              );
+              clearAuthToken();
+              setDeleteDialogOpen(false);
+              toast({
+                title: "Deletion scheduled (24 hours)",
+                description: res.message,
+                type: "info",
+              });
+              router.push("/");
+            } catch (err) {
+              setDeleteError(
+                err instanceof Error ? err.message : "Could not verify password."
+              );
+            } finally {
+              setDeleting(false);
+            }
+          }}
+          className="space-y-4"
+        >
+          <Input
+            label="Your Password"
+            type="password"
+            value={deletePassword}
+            onChange={(e) => setDeletePassword(e.target.value)}
+            error={deleteError}
+            placeholder="Enter your password"
+          />
+          <div className="flex items-center justify-end gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setDeleteDialogOpen(false)}
+            >
+              Cancel
+            </Button>
+            <Button type="submit" variant="danger" size="sm" loading={deleting}>
+              Schedule Deletion
+            </Button>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 }

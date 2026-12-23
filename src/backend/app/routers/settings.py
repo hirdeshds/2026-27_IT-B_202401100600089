@@ -1,8 +1,10 @@
+from datetime import datetime, timedelta, timezone
 from bson import ObjectId
-from fastapi import APIRouter, Depends
-from app.core.security import get_current_user
+from fastapi import APIRouter, Depends, HTTPException
+from app.core.security import get_current_user, verify_password
 from app.db.mongo import get_db
-from app.models.schemas import SettingsUpdateRequest
+from app.db.redis_client import cache_delete_pattern
+from app.models.schemas import DeleteAccountRequest, SettingsUpdateRequest
 
 router = APIRouter(prefix="/api/settings", tags=["Settings"])
 
@@ -52,4 +54,36 @@ async def update_settings_endpoint(
         "email": updated["email"],
         "target_role": updated.get("target_role", "Software Engineer"),
         **(updated.get("settings") or {}),
+    }
+
+
+@router.post("/account/schedule-deletion")
+async def schedule_account_deletion(
+    payload: DeleteAccountRequest,
+    current_user: dict = Depends(get_current_user),
+):
+    if not verify_password(payload.password, current_user["password_hash"]):
+        raise HTTPException(
+            status_code=401,
+            detail="Incorrect password. Please check your password and try again.",
+        )
+
+    db = get_db()
+    now = datetime.now(timezone.utc)
+    execute_at = now + timedelta(hours=24)
+
+    await db.users.update_one(
+        {"_id": ObjectId(current_user["id"])},
+        {
+            "$set": {
+                "deletion_scheduled_at": now,
+                "deletion_execute_at": execute_at,
+            }
+        },
+    )
+
+    return {
+        "scheduled": True,
+        "execute_at": execute_at.isoformat(),
+        "message": "Your account is scheduled for permanent deletion in 24 hours. Sign in anytime within 24 hours to cancel.",
     }

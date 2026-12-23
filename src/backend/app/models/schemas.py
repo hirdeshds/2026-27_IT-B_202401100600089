@@ -53,3 +53,7 @@ class SettingsUpdateRequest(BaseModel):
     weekly_digest: bool | None = None
     retain_audio: bool | None = None
     theme: str | None = None
+
+
+class DeleteAccountRequest(BaseModel):
+    password: str = Field(min_length=1)

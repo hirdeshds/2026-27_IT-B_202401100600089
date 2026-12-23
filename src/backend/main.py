@@ -1,18 +1,40 @@
+import asyncio
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 import logging
 from fastapi import FastAPI, Request, Response, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-logger = logging.getLogger("interviewai")
-
 from app.config import get_settings
 from app.db.mongo import close_mongo, connect_mongo, get_db
-from app.db.redis_client import close_redis, connect_redis, get_redis
+from app.db.redis_client import cache_delete_pattern, close_redis, connect_redis, get_redis
 from app.routers import analytics, auth, dashboard, interviews, resume, settings, webrtc
 
+logger = logging.getLogger("interviewai")
 _shutting_down = False
+
+
+async def _purge_expired_accounts_loop():
+    """Periodically purge accounts whose 24-hour deletion grace period has expired."""
+    while not _shutting_down:
+        try:
+            db = get_db()
+            now = datetime.now(timezone.utc)
+            expired = await db.users.find(
+                {"deletion_execute_at": {"$lte": now}}
+            ).to_list(length=50)
+            for u in expired:
+                uid = str(u["_id"])
+                await db.interviews.delete_many({"user_id": uid})
+                await db.resumes.delete_many({"user_id": uid})
+                await db.users.delete_one({"_id": u["_id"]})
+                await cache_delete_pattern(f"dashboard:*:{uid}*")
+                await cache_delete_pattern(f"analytics:*:{uid}*")
+        except Exception as exc:
+            logger.warning("Account cleanup sweep error: %s", exc)
+        await asyncio.sleep(300)
 
 
 @asynccontextmanager
@@ -21,11 +43,13 @@ async def lifespan(_app: FastAPI):
     _shutting_down = False
     await connect_mongo()
     await connect_redis()
+    cleanup_task = asyncio.create_task(_purge_expired_accounts_loop())
     try:
         yield
     finally:
         # Mark readiness probe unhealthy first so load balancers drain traffic cleanly
         _shutting_down = True
+        cleanup_task.cancel()
         await close_redis()
         await close_mongo()
 

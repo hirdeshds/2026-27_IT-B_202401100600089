@@ -34,7 +34,11 @@ export default function LoginPage() {
 
     setLoading(true);
     try {
-      const res = await apiRequest<{ access_token: string; user: AuthUser }>(
+      const res = await apiRequest<{
+        access_token: string;
+        deletion_cancelled?: boolean;
+        user: AuthUser;
+      }>(
         "/api/auth/login",
         {
           method: "POST",
@@ -42,7 +46,13 @@ export default function LoginPage() {
         }
       );
       setAuthToken(res.access_token);
-      toast({ title: "Signed in", description: `Welcome back, ${res.user.name}.`, type: "success" });
+      toast({
+        title: res.deletion_cancelled ? "Account deletion cancelled" : "Signed in",
+        description: res.deletion_cancelled
+          ? `Welcome back, ${res.user.name}. Your scheduled account deletion was cancelled.`
+          : `Welcome back, ${res.user.name}.`,
+        type: "success",
+      });
       router.push("/dashboard");
     } catch (err) {
       toast({
