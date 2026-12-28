@@ -11,7 +11,12 @@ SRC_ROOT = Path(__file__).resolve().parents[3]
 if str(SRC_ROOT) not in sys.path:
     sys.path.append(str(SRC_ROOT))
 
-from ai_engine import CohereInterviewEngine, ResumeRAGPipeline, compute_communication_metrics
+from ai_engine import (
+    CohereInterviewEngine,
+    ResumeRAGPipeline,
+    calibrate_evaluation_scores,
+    compute_communication_metrics,
+)
 from app.config import get_settings
 from app.core.interview_state import (
     InterviewStatus,
@@ -250,13 +255,20 @@ async def submit_answer(
         )
 
         engine = _engine()
-        ai_eval = await engine.evaluate_answer(
+        raw_eval = await engine.evaluate_answer(
             role=session["role"],
             category=session["category"],
             question=q_item["question"],
             topic=q_item["topic"],
             answer=payload.answer_text,
         )
+        ai_eval = calibrate_evaluation_scores(
+            category=session["category"],
+            ai_eval=raw_eval,
+            speaking_speed_wpm=measured.speaking_speed_wpm,
+            filler_word_count=measured.filler_word_count,
+        )
+        telemetry = engine.last_telemetry.model_dump() if engine.last_telemetry else None
 
         answer_record = {
             "id": q_item["id"],
@@ -273,6 +285,8 @@ async def submit_answer(
             },
             **ai_eval,
         }
+        if telemetry:
+            answer_record["ai_usage"] = telemetry
         if idem_key:
             answer_record["idempotency_key"] = idem_key
 

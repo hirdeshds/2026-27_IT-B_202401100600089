@@ -126,6 +126,7 @@ async def analyze_resume(
         "job_description": job_description,
         "resume_text": extracted_text,
         "rag_chunks": rag_chunks,
+        "ai_usage": engine.last_telemetry.model_dump() if engine.last_telemetry else None,
         **analysis,
         "created_at": datetime.now(timezone.utc),
     }

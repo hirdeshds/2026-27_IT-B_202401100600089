@@ -1,32 +1,176 @@
+import asyncio
 import json
-from typing import Any
+import logging
+import time
+from typing import Any, TypeVar
 from langchain_cohere import ChatCohere
-from langchain_core.output_parsers import JsonOutputParser
 from langchain_core.prompts import ChatPromptTemplate
+from pydantic import BaseModel
+
+from .json_recovery import AIOutputValidationError, parse_and_recover_json, validate_model_output
+from .schemas import (
+    AIUsageTelemetry,
+    AnswerEvaluationOutput,
+    GeneratedQuestionItem,
+    ResumeAnalysisOutput,
+    SessionSummaryOutput,
+)
+
+logger = logging.getLogger("interviewai.cohere")
+T = TypeVar("T", bound=BaseModel)
+
+
+class AIReliabilityError(RuntimeError):
+    """Raised when Cohere fails after all configured retries/timeouts."""
+
+
+def _extract_token_usage(ai_message: Any) -> tuple[int, int, int]:
+    usage = getattr(ai_message, "usage_metadata", None) or {}
+    if isinstance(usage, dict) and usage:
+        in_tok = int(usage.get("input_tokens") or 0)
+        out_tok = int(usage.get("output_tokens") or 0)
+        tot_tok = int(usage.get("total_tokens") or (in_tok + out_tok))
+        return in_tok, out_tok, tot_tok
+
+    resp_meta = getattr(ai_message, "response_metadata", None) or {}
+    token_usage = resp_meta.get("token_usage") or resp_meta.get("meta", {}).get("tokens") or {}
+    in_tok = int(token_usage.get("input_tokens") or 0)
+    out_tok = int(token_usage.get("output_tokens") or 0)
+    return in_tok, out_tok, in_tok + out_tok
+
+
+def _message_text(ai_message: Any) -> str:
+    content = getattr(ai_message, "content", "")
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "".join(
+            str(part.get("text", "")) if isinstance(part, dict) else str(part)
+            for part in content
+        )
+    return str(content)
 
 
 class CohereInterviewEngine:
-    """LangChain + ChatCohere orchestration for interview Q&A, evaluation, and RAG ATS analysis."""
+    """LangChain + ChatCohere orchestration with Pydantic validation, retries, timeouts, and telemetry."""
 
-    def __init__(self, api_key: str, model: str = "command-a-03-2025") -> None:
+    def __init__(
+        self,
+        api_key: str,
+        model: str = "command-a-03-2025",
+        timeout_seconds: float = 25.0,
+        max_retries: int = 2,
+        base_backoff_seconds: float = 0.5,
+    ) -> None:
         if not api_key or api_key == "your-cohere-api-key-here":
             raise RuntimeError("COHERE_API_KEY is not configured.")
+        self.model = model
+        self.timeout_seconds = timeout_seconds
+        self.max_retries = max_retries
+        self.base_backoff_seconds = base_backoff_seconds
+        self.last_telemetry: AIUsageTelemetry | None = None
         self.llm = ChatCohere(
             cohere_api_key=api_key,
             model=model,
             temperature=0.3,
         )
-        self.json_parser = JsonOutputParser()
 
-    async def _invoke_json(self, system_prompt: str, user_prompt: str, variables: dict[str, Any]) -> Any:
+    async def _invoke_with_retry(
+        self,
+        operation: str,
+        system_prompt: str,
+        user_prompt: str,
+        variables: dict[str, Any],
+    ) -> str:
         prompt = ChatPromptTemplate.from_messages(
             [
                 ("system", system_prompt),
                 ("human", user_prompt),
             ]
         )
-        chain = prompt | self.llm | self.json_parser
-        return await chain.ainvoke(variables)
+        chain = prompt | self.llm
+
+        started = time.perf_counter()
+        last_exc: Exception | None = None
+        total_in = 0
+        total_out = 0
+
+        for attempt in range(1, self.max_retries + 2):
+            try:
+                ai_msg = await asyncio.wait_for(
+                    chain.ainvoke(variables),
+                    timeout=self.timeout_seconds,
+                )
+                in_tok, out_tok, _tot = _extract_token_usage(ai_msg)
+                total_in += in_tok
+                total_out += out_tok
+                raw_text = _message_text(ai_msg)
+
+                latency_ms = round((time.perf_counter() - started) * 1000, 2)
+                self.last_telemetry = AIUsageTelemetry(
+                    operation=operation,
+                    model=self.model,
+                    latency_ms=latency_ms,
+                    input_tokens=total_in,
+                    output_tokens=total_out,
+                    total_tokens=total_in + total_out,
+                    attempts=attempt,
+                )
+                logger.info(
+                    "AI call op=%s model=%s latency_ms=%.2f in_tok=%d out_tok=%d attempts=%d",
+                    operation,
+                    self.model,
+                    latency_ms,
+                    total_in,
+                    total_out,
+                    attempt,
+                )
+                return raw_text
+            except Exception as exc:
+                last_exc = exc
+                logger.warning(
+                    "AI call failed op=%s attempt=%d/%d err=%s",
+                    operation,
+                    attempt,
+                    self.max_retries + 1,
+                    exc,
+                )
+                if attempt <= self.max_retries:
+                    await asyncio.sleep(self.base_backoff_seconds * (2 ** (attempt - 1)))
+
+        raise AIReliabilityError(
+            f"Cohere {operation} failed after {self.max_retries + 1} attempts: {last_exc}"
+        ) from last_exc
+
+    async def _invoke_structured(
+        self,
+        operation: str,
+        system_prompt: str,
+        user_prompt: str,
+        variables: dict[str, Any],
+        schema_cls: type[T],
+    ) -> T:
+        last_err: Exception | None = None
+        for attempt in range(1, self.max_retries + 2):
+            raw_text = await self._invoke_with_retry(
+                operation=operation,
+                system_prompt=system_prompt,
+                user_prompt=user_prompt,
+                variables=variables,
+            )
+            try:
+                return validate_model_output(raw_text, schema_cls)
+            except AIOutputValidationError as exc:
+                last_err = exc
+                logger.warning(
+                    "AI JSON/schema recovery failed op=%s attempt=%d err=%s",
+                    operation,
+                    attempt,
+                    exc,
+                )
+                if attempt <= self.max_retries:
+                    await asyncio.sleep(self.base_backoff_seconds * (2 ** (attempt - 1)))
+        raise AIReliabilityError(f"Structured output validation failed for {operation}: {last_err}") from last_err
 
     async def generate_questions(
         self,
@@ -43,7 +187,8 @@ class CohereInterviewEngine:
             if resume_context_chunks
             else "No resume context provided."
         )
-        data = await self._invoke_json(
+        raw_text = await self._invoke_with_retry(
+            operation="generate_questions",
             system_prompt=(
                 "You are a senior technical interviewer. Return ONLY valid JSON: an array of objects, "
                 "each with keys 'question' (string) and 'topic' (short 2-4 word string)."
@@ -61,16 +206,13 @@ class CohereInterviewEngine:
                 "rag_block": rag_block,
             },
         )
+        data = parse_and_recover_json(raw_text)
         if not isinstance(data, list):
-            raise ValueError("Unexpected response format for interview questions.")
-        return [
-            {
-                "question": str(item.get("question", "")).strip(),
-                "topic": str(item.get("topic", category)).strip(),
-            }
-            for item in data[:count]
-            if item.get("question")
-        ]
+            raise AIOutputValidationError("Expected a JSON array of interview questions.")
+        validated = [GeneratedQuestionItem.model_validate(item).model_dump() for item in data[:count]]
+        if not validated:
+            raise AIOutputValidationError("AI returned zero valid interview questions.")
+        return validated
 
     async def evaluate_answer(
         self,
@@ -80,7 +222,8 @@ class CohereInterviewEngine:
         topic: str,
         answer: str,
     ) -> dict[str, Any]:
-        data = await self._invoke_json(
+        result = await self._invoke_structured(
+            operation="evaluate_answer",
             system_prompt=(
                 "You are an objective engineering interview evaluator. Return ONLY valid JSON with keys: "
                 "'score' (integer 0-100), 'technical' (integer 0-100), 'communication' (integer 0-100), "
@@ -98,17 +241,9 @@ class CohereInterviewEngine:
                 "question": question,
                 "answer": answer,
             },
+            schema_cls=AnswerEvaluationOutput,
         )
-        return {
-            "score": int(data.get("score", 0)),
-            "technical": int(data.get("technical", 0)),
-            "communication": int(data.get("communication", 0)),
-            "relevance": int(data.get("relevance", 0)),
-            "completeness": int(data.get("completeness", 0)),
-            "ai_evaluation": str(data.get("ai_evaluation", "")),
-            "improvement_suggestion": str(data.get("improvement_suggestion", "")),
-            "suggested_better_answer": str(data.get("suggested_better_answer", "")),
-        }
+        return result.model_dump()
 
     async def generate_session_summary(
         self,
@@ -117,7 +252,8 @@ class CohereInterviewEngine:
         qa_results: list[dict[str, Any]],
         measured_comm: dict[str, Any],
     ) -> dict[str, Any]:
-        data = await self._invoke_json(
+        result = await self._invoke_structured(
+            operation="generate_session_summary",
             system_prompt=(
                 "You are a senior hiring manager summarizing an interview. Return ONLY valid JSON with keys: "
                 "'title' (concise 3-6 word session title), 'overall_assessment' (string), "
@@ -135,14 +271,9 @@ class CohereInterviewEngine:
                 "measured_comm": json.dumps(measured_comm),
                 "qa_results": json.dumps(qa_results)[:4000],
             },
+            schema_cls=SessionSummaryOutput,
         )
-        return {
-            "title": str(data.get("title", f"{category} · {role}")),
-            "overall_assessment": str(data.get("overall_assessment", "")),
-            "strengths": [str(s) for s in data.get("strengths", [])],
-            "improvements": [str(i) for i in data.get("improvements", [])],
-            "communication_qualitative": str(data.get("communication_qualitative", "")),
-        }
+        return result.model_dump()
 
     async def analyze_resume(
         self,
@@ -157,7 +288,8 @@ class CohereInterviewEngine:
             if retrieved_chunks
             else ""
         )
-        return await self._invoke_json(
+        result = await self._invoke_structured(
+            operation="analyze_resume",
             system_prompt=(
                 "You are an ATS and technical recruiting specialist. Return ONLY valid JSON with keys: "
                 "'ats_score' (int 0-100), 'skills_match_percent' (int 0-100), "
@@ -178,4 +310,6 @@ class CohereInterviewEngine:
                 "rag_section": rag_section,
                 "resume_text": resume_text[:4500],
             },
+            schema_cls=ResumeAnalysisOutput,
         )
+        return result.model_dump()
