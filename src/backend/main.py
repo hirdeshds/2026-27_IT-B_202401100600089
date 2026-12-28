@@ -12,7 +12,7 @@ from app.config import get_settings
 from app.core.logging import configure_logging, request_id_ctx
 from app.db.mongo import close_mongo, connect_mongo, get_db
 from app.db.redis_client import close_redis, connect_redis, get_redis
-from app.routers import analytics, auth, dashboard, interviews, resume, settings, webrtc
+from app.routers import analytics, auth, dashboard, interviews, livekit, resume, settings, webrtc
 from app.services.maintenance_service import maintenance_loop
 
 configure_logging()
@@ -81,6 +81,7 @@ app.include_router(resume.router)
 app.include_router(analytics.router)
 app.include_router(settings.router)
 app.include_router(webrtc.router)
+app.include_router(livekit.router)
 
 
 @app.exception_handler(RequestValidationError)

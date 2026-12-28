@@ -42,6 +42,13 @@ class Settings(BaseSettings):
     SMTP_PASSWORD: str = ""
     SMTP_FROM_EMAIL: str = ""
 
+    # --- LiveKit Cloud (Real-Time Audio Infrastructure) ---
+    LIVEKIT_URL: str = ""
+    LIVEKIT_API_KEY: str = ""
+    LIVEKIT_API_SECRET: str = ""
+    LIVEKIT_TOKEN_TTL_SECONDS: int = 900
+    LIVEKIT_MAX_PARTICIPANTS: int = 4
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",
@@ -85,6 +92,14 @@ class Settings(BaseSettings):
     @property
     def cors_origins_list(self) -> list[str]:
         return [o.strip() for o in self.CORS_ORIGINS.split(",") if o.strip()]
+
+    @property
+    def livekit_configured(self) -> bool:
+        return bool(
+            (self.LIVEKIT_URL or "").strip()
+            and (self.LIVEKIT_API_KEY or "").strip()
+            and (self.LIVEKIT_API_SECRET or "").strip()
+        )
 
 
 @lru_cache
