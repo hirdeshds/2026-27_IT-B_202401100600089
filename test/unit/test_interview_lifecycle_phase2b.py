@@ -235,7 +235,7 @@ class TestCompletionAndCacheConsistency(unittest.IsolatedAsyncioTestCase):
         with (
             patch("app.routers.interviews.get_db", return_value=mock_db),
             patch("app.routers.interviews._engine", return_value=mock_engine),
-            patch("app.routers.interviews.cache_delete_pattern", mock_invalidate),
+            patch("app.services.interview_service.cache_delete_pattern", mock_invalidate),
         ):
             with self.assertRaises(HTTPException) as ctx:
                 await complete_interview(sid, current_user={"id": uid})

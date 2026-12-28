@@ -20,8 +20,10 @@ async def connect_mongo() -> None:
 
     # Compound indexes aligned with system design query patterns
     await _db.users.create_index("email", unique=True)
+    await _db.users.create_index("deletion_execute_at", sparse=True)
     await _db.interviews.create_index([("user_id", 1), ("created_at", -1)])
     await _db.interviews.create_index([("user_id", 1), ("status", 1), ("created_at", -1)])
+    await _db.interviews.create_index([("status", 1), ("expires_at", 1)])
     await _db.resumes.create_index([("user_id", 1), ("created_at", -1)])
 
 

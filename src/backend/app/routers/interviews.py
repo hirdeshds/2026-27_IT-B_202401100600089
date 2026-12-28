@@ -33,6 +33,8 @@ from app.db.redis_client import (
     get_redis,
 )
 from app.models.schemas import StartInterviewRequest, SubmitAnswerRequest
+from app.repositories.interview_repository import InterviewRepository
+from app.services.interview_service import invalidate_interview_caches, list_user_interviews
 
 logger = logging.getLogger("interviewai.interviews")
 router = APIRouter(prefix="/api/interviews", tags=["Interviews"])
@@ -51,10 +53,7 @@ def _engine() -> CohereInterviewEngine:
 
 
 async def _invalidate_user_interview_caches(user_id: str, session_id: str) -> None:
-    await cache_delete_pattern(f"dashboard:*:{user_id}*")
-    await cache_delete_pattern(f"analytics:*:{user_id}*")
-    await cache_delete_pattern(f"interview_report:{session_id}*")
-    await cache_delete_pattern(f"live_session:{session_id}*")
+    await invalidate_interview_caches(user_id, session_id)
 
 
 @router.post(
@@ -517,56 +516,17 @@ async def list_interviews(
     page_size: int = Query(default=10, ge=1, le=50),
     current_user: dict = Depends(get_current_user),
 ):
-    db = get_db()
-    query: dict = {"user_id": current_user["id"]}
-    if category != "All":
-        query["category"] = category
-    if search.strip():
-        query["$or"] = [
-            {"title": {"$regex": search.strip(), "$options": "i"}},
-            {"role": {"$regex": search.strip(), "$options": "i"}},
-        ]
-
-    sort_field = "score" if sort_by == "score" else "created_at"
-    direction = -1 if sort_dir == "desc" else 1
-    total = await db.interviews.count_documents(query)
-    docs = (
-        await db.interviews.find(
-            query,
-            {
-                "title": 1,
-                "category": 1,
-                "role": 1,
-                "date_label": 1,
-                "duration": 1,
-                "score": 1,
-                "status": 1,
-            },
-        )
-        .sort(sort_field, direction)
-        .skip((page - 1) * page_size)
-        .limit(page_size)
-        .to_list(length=page_size)
+    repo = InterviewRepository(get_db())
+    return await list_user_interviews(
+        repo,
+        current_user["id"],
+        search=search,
+        category=category,
+        sort_by=sort_by,
+        sort_dir=sort_dir,
+        page=page,
+        page_size=page_size,
     )
-
-    return {
-        "total": total,
-        "page": page,
-        "page_size": page_size,
-        "items": [
-            {
-                "id": str(d["_id"]),
-                "title": d.get("title", ""),
-                "category": d.get("category", ""),
-                "role": d.get("role", ""),
-                "date": d.get("date_label", ""),
-                "duration": d.get("duration", "0 min"),
-                "score": d.get("score", 0),
-                "status": d.get("status", InterviewStatus.COMPLETED.value),
-            }
-            for d in docs
-        ],
-    }
 
 
 @router.get("/{session_id}")
@@ -600,10 +560,10 @@ async def delete_interview(
     session_id: str,
     current_user: dict = Depends(get_current_user),
 ):
-    db = get_db()
+    repo = InterviewRepository(get_db())
     user_id = current_user["id"]
-    res = await db.interviews.delete_one({"_id": _parse_object_id(session_id), "user_id": user_id})
-    if res.deleted_count == 0:
+    deleted = await repo.delete_owned(_parse_object_id(session_id), user_id)
+    if not deleted:
         raise HTTPException(status_code=404, detail="Interview session not found.")
 
     await _invalidate_user_interview_caches(user_id, session_id)
