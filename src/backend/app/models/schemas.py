@@ -39,10 +39,11 @@ class StartInterviewRequest(BaseModel):
 
 class SubmitAnswerRequest(BaseModel):
     question_index: int = Field(ge=0)
-    answer_text: str = Field(min_length=1)
+    answer_text: str = Field(min_length=1, max_length=20_000)
     duration_seconds: float = Field(default=60.0, ge=1.0)
     pause_count: int = Field(default=0, ge=0)
     longest_pause_seconds: float = Field(default=0.0, ge=0.0)
+    idempotency_key: str | None = Field(default=None, max_length=128)
 
 
 class SettingsUpdateRequest(BaseModel):
@@ -57,3 +58,16 @@ class SettingsUpdateRequest(BaseModel):
 
 class DeleteAccountRequest(BaseModel):
     password: str = Field(min_length=1)
+
+
+class LiveKitTokenRequest(BaseModel):
+    session_id: str = Field(min_length=8, max_length=64)
+
+
+class LiveKitTokenResponse(BaseModel):
+    url: str
+    token: str
+    room_name: str
+    identity: str
+    expires_at: str
+    ttl_seconds: int

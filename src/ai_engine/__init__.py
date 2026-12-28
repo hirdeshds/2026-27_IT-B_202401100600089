@@ -1,9 +1,12 @@
 from .speech_metrics import compute_communication_metrics
+from .scoring import calibrate_evaluation_scores, compute_weighted_answer_score
 
 __all__ = [
     "CohereInterviewEngine",
     "ResumeRAGPipeline",
+    "calibrate_evaluation_scores",
     "compute_communication_metrics",
+    "compute_weighted_answer_score",
     "extract_resume_text",
 ]
 
