@@ -1,7 +1,8 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   Mic,
   FileSearch,
@@ -47,27 +48,48 @@ interface OverviewResponse {
 }
 
 export default function DashboardOverviewPage() {
+  const router = useRouter();
   const [data, setData] = useState<OverviewResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const loadOverview = () => {
+  const loadOverview = useCallback(async () => {
     if (!getAuthToken()) {
-      setLoading(false);
-      setError("Please sign in to load your interview metrics.");
+      router.replace("/login");
       return;
     }
     setLoading(true);
     setError(null);
-    apiRequest<OverviewResponse>("/api/dashboard/overview")
-      .then(setData)
-      .catch((err) => setError(err instanceof Error ? err.message : "Failed to load overview."))
-      .finally(() => setLoading(false));
-  };
+    try {
+      const res = await apiRequest<OverviewResponse>("/api/dashboard/overview");
+      setData(res);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to load overview.");
+    } finally {
+      setLoading(false);
+    }
+  }, [router]);
 
   useEffect(() => {
-    loadOverview();
-  }, []);
+    if (!getAuthToken()) {
+      router.replace("/login");
+      return;
+    }
+    let active = true;
+    apiRequest<OverviewResponse>("/api/dashboard/overview")
+      .then((res) => {
+        if (active) setData(res);
+      })
+      .catch((err) => {
+        if (active) setError(err instanceof Error ? err.message : "Failed to load overview.");
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [router]);
 
   const chartData = (data?.trend || []).map((d) => ({
     label: d.label,

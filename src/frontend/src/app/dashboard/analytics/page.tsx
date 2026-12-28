@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
 import { CheckCircle2, Target } from "lucide-react";
 import { Card } from "@/components/ui/Card";
 import { ProgressBar } from "@/components/ui/ProgressBar";
@@ -24,28 +25,52 @@ interface AnalyticsResponse {
 }
 
 export default function PerformanceAnalyticsPage() {
+  const router = useRouter();
   const [period, setPeriod] = useState<"weekly" | "monthly">("weekly");
   const [data, setData] = useState<AnalyticsResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const loadAnalytics = (p: "weekly" | "monthly") => {
-    if (!getAuthToken()) {
-      setLoading(false);
-      setError("Please sign in to view performance analytics.");
-      return;
-    }
-    setLoading(true);
-    setError(null);
-    apiRequest<AnalyticsResponse>(`/api/analytics?period=${p}`)
-      .then(setData)
-      .catch((err) => setError(err instanceof Error ? err.message : "Failed to load analytics."))
-      .finally(() => setLoading(false));
-  };
+  const loadAnalytics = useCallback(
+    async (p: "weekly" | "monthly") => {
+      if (!getAuthToken()) {
+        router.replace("/login");
+        return;
+      }
+      setLoading(true);
+      setError(null);
+      try {
+        const res = await apiRequest<AnalyticsResponse>(`/api/analytics?period=${p}`);
+        setData(res);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Failed to load analytics.");
+      } finally {
+        setLoading(false);
+      }
+    },
+    [router]
+  );
 
   useEffect(() => {
-    loadAnalytics(period);
-  }, [period]);
+    if (!getAuthToken()) {
+      router.replace("/login");
+      return;
+    }
+    let active = true;
+    apiRequest<AnalyticsResponse>(`/api/analytics?period=${period}`)
+      .then((res) => {
+        if (active) setData(res);
+      })
+      .catch((err) => {
+        if (active) setError(err instanceof Error ? err.message : "Failed to load analytics.");
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [period, router]);
 
   return (
     <div className="space-y-6">

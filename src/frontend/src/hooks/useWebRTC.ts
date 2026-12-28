@@ -164,9 +164,20 @@ export function useWebRTC(sessionId: string | null) {
     setMicEnabled(next);
   };
 
+  const attachLocalVideo = useCallback((el: HTMLVideoElement | null) => {
+    localVideoRef.current = el;
+    if (el && streamRef.current) {
+      el.srcObject = streamRef.current;
+    }
+  }, []);
+
+  const attachRemoteVideo = useCallback((el: HTMLVideoElement | null) => {
+    remoteVideoRef.current = el;
+  }, []);
+
   return {
-    localVideoRef,
-    remoteVideoRef,
+    attachLocalVideo,
+    attachRemoteVideo,
     status,
     error,
     cameraEnabled,

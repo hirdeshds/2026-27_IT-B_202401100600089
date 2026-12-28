@@ -19,7 +19,9 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     const stored = (localStorage.getItem("interviewai-theme") as ThemeMode | null) || "light";
-    setThemeState(stored);
+    queueMicrotask(() => {
+      setThemeState(stored);
+    });
   }, []);
 
   useEffect(() => {
@@ -29,7 +31,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     const applyTheme = () => {
       const effective: "light" | "dark" =
         theme === "system" ? (media.matches ? "dark" : "light") : theme;
-      setResolvedTheme(effective);
+      queueMicrotask(() => setResolvedTheme(effective));
       root.classList.toggle("dark", effective === "dark");
     };
 
