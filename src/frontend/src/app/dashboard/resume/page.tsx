@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
 import {
   Upload,
   FileText,
@@ -28,6 +29,7 @@ const ROLE_OPTIONS = [
 ];
 
 export default function ResumeAnalyzerPage() {
+  const router = useRouter();
   const { toast } = useToast();
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [resumeText, setResumeText] = useState("");
@@ -40,12 +42,13 @@ export default function ResumeAnalyzerPage() {
 
   useEffect(() => {
     if (!getAuthToken()) {
-      setLoadingInitial(false);
+      router.replace("/login");
       return;
     }
+    let active = true;
     apiRequest<ResumeAnalysisResult | null>("/api/resume/latest")
       .then((res) => {
-        if (res) {
+        if (active && res) {
           setResult(res);
           setTargetRole(res.target_role || "Backend Developer");
           setJobDesc(res.job_description || "");
@@ -53,8 +56,13 @@ export default function ResumeAnalyzerPage() {
         }
       })
       .catch(() => {})
-      .finally(() => setLoadingInitial(false));
-  }, []);
+      .finally(() => {
+        if (active) setLoadingInitial(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [router]);
 
   const handleFilePick = (file: File | undefined) => {
     if (!file) return;

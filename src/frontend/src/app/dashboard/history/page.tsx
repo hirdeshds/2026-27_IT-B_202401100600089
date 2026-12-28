@@ -1,7 +1,8 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { Search, ArrowUpDown, Eye, Trash2, ChevronLeft, ChevronRight } from "lucide-react";
 import { Card } from "@/components/ui/Card";
 import { Badge } from "@/components/ui/Badge";
@@ -31,6 +32,7 @@ interface HistoryItem {
 }
 
 export default function InterviewHistoryPage() {
+  const router = useRouter();
   const { toast } = useToast();
   const [items, setItems] = useState<HistoryItem[]>([]);
   const [total, setTotal] = useState(0);
@@ -45,10 +47,9 @@ export default function InterviewHistoryPage() {
 
   const pageSize = 8;
 
-  const fetchHistory = () => {
+  const fetchHistory = useCallback(async () => {
     if (!getAuthToken()) {
-      setLoading(false);
-      setError("Please sign in to view your interview history.");
+      router.replace("/login");
       return;
     }
     setLoading(true);
@@ -61,18 +62,52 @@ export default function InterviewHistoryPage() {
       page: String(page),
       page_size: String(pageSize),
     });
-    apiRequest<{ total: number; items: HistoryItem[] }>(`/api/interviews?${params.toString()}`)
-      .then((res) => {
-        setItems(res.items);
-        setTotal(res.total);
-      })
-      .catch((err) => setError(err instanceof Error ? err.message : "Failed to load history."))
-      .finally(() => setLoading(false));
-  };
+    try {
+      const res = await apiRequest<{ total: number; items: HistoryItem[] }>(
+        `/api/interviews?${params.toString()}`
+      );
+      setItems(res.items);
+      setTotal(res.total);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to load history.");
+    } finally {
+      setLoading(false);
+    }
+  }, [search, category, sortBy, sortDir, page, router]);
 
   useEffect(() => {
-    fetchHistory();
-  }, [search, category, sortBy, sortDir, page]);
+    if (!getAuthToken()) {
+      router.replace("/login");
+      return;
+    }
+    let active = true;
+    const params = new URLSearchParams({
+      search,
+      category,
+      sort_by: sortBy,
+      sort_dir: sortDir,
+      page: String(page),
+      page_size: String(pageSize),
+    });
+    apiRequest<{ total: number; items: HistoryItem[] }>(
+      `/api/interviews?${params.toString()}`
+    )
+      .then((res) => {
+        if (active) {
+          setItems(res.items);
+          setTotal(res.total);
+        }
+      })
+      .catch((err) => {
+        if (active) setError(err instanceof Error ? err.message : "Failed to load history.");
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [search, category, sortBy, sortDir, page, router]);
 
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
 

@@ -124,7 +124,20 @@ function LiveInterviewContent() {
   const [tourStep, setTourStep] = useState(0);
   const [demoFinished, setDemoFinished] = useState(false);
 
-  const rtc = useWebRTC(sessionId);
+  const {
+    attachLocalVideo,
+    attachRemoteVideo,
+    status: rtcStatus,
+    error: rtcError,
+    cameraEnabled,
+    micEnabled,
+    hasRemotePeer,
+    audioLevel,
+    startCall,
+    stopMedia,
+    toggleCamera,
+    toggleMic,
+  } = useWebRTC(sessionId);
 
   useEffect(() => {
     const init = async () => {
@@ -188,7 +201,7 @@ function LiveInterviewContent() {
   };
 
   const toggleRecording = () => {
-    if (!rtc.micEnabled) {
+    if (!micEnabled) {
       toast({
         title: "Microphone muted",
         description: "Unmute your microphone or type your response below.",
@@ -216,7 +229,7 @@ function LiveInterviewContent() {
         toast({ title: "Skipped to next question", type: "info" });
       }
     } else {
-      rtc.stopMedia();
+      stopMedia();
       setDemoFinished(true);
     }
   };
@@ -268,7 +281,7 @@ function LiveInterviewContent() {
         setAnswerText("");
         setAiState("ready");
       } else {
-        rtc.stopMedia();
+        stopMedia();
         await apiRequest(`/api/interviews/${sessionId}/complete`, {
           method: "POST",
         });
@@ -290,7 +303,7 @@ function LiveInterviewContent() {
   };
 
   const handleEndEarly = async () => {
-    rtc.stopMedia();
+    stopMedia();
     if (isDemo) {
       router.push("/");
       return;
@@ -392,19 +405,19 @@ function LiveInterviewContent() {
           )}
           <Badge
             variant={
-              rtc.status === "peer-connected" || rtc.status === "ready"
+              rtcStatus === "peer-connected" || rtcStatus === "ready"
                 ? "success"
-                : rtc.status === "error"
+                : rtcStatus === "error"
                 ? "warning"
                 : "neutral"
             }
           >
             <Radio className="h-3 w-3" />
-            {rtc.status === "peer-connected"
+            {rtcStatus === "peer-connected"
               ? "WebRTC Peer Live"
-              : rtc.status === "ready"
+              : rtcStatus === "ready"
               ? "WebRTC Camera Live"
-              : rtc.status === "error"
+              : rtcStatus === "error"
               ? "Audio/Text Mode"
               : "WebRTC Idle"}
           </Badge>
@@ -506,42 +519,42 @@ function LiveInterviewContent() {
           >
             <div className="relative aspect-video w-full overflow-hidden rounded-xl border border-border bg-surface-muted flex items-center justify-center">
               <video
-                ref={rtc.localVideoRef}
+                ref={attachLocalVideo}
                 autoPlay
                 muted
                 playsInline
                 className={`h-full w-full object-cover ${
-                  rtc.status === "ready" || rtc.status === "peer-connected"
-                    ? rtc.cameraEnabled
+                  rtcStatus === "ready" || rtcStatus === "peer-connected"
+                    ? cameraEnabled
                       ? "block"
                       : "hidden"
                     : "hidden"
                 }`}
               />
-              {rtc.hasRemotePeer && (
+              {hasRemotePeer && (
                 <video
-                  ref={rtc.remoteVideoRef}
+                  ref={attachRemoteVideo}
                   autoPlay
                   playsInline
                   className="absolute bottom-2 right-2 h-24 w-36 rounded-lg border border-border object-cover shadow-md"
                 />
               )}
-              {(rtc.status === "idle" || rtc.status === "error" || !rtc.cameraEnabled) && (
+              {(rtcStatus === "idle" || rtcStatus === "error" || !cameraEnabled) && (
                 <div className="text-center p-4 space-y-2">
                   <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-primary-soft text-primary-text">
                     <Sparkles className="h-5 w-5" />
                   </div>
                   <p className="text-xs font-medium text-foreground">
-                    {rtc.status === "error"
-                      ? rtc.error
-                      : !rtc.cameraEnabled
+                    {rtcStatus === "error"
+                      ? rtcError
+                      : !cameraEnabled
                       ? "Camera paused"
                       : "Enable WebRTC Video Call"}
                   </p>
-                  {rtc.status === "idle" && (
+                  {rtcStatus === "idle" && (
                     <Button
                       size="sm"
-                      onClick={rtc.startCall}
+                      onClick={startCall}
                       leftIcon={<Video className="h-3.5 w-3.5" />}
                     >
                       Start Video &amp; Mic
@@ -564,7 +577,7 @@ function LiveInterviewContent() {
                 />
                 {AI_STATE_LABEL[aiState]}
               </span>
-              <span className="font-mono text-[11px]">Mic level: {rtc.audioLevel}%</span>
+              <span className="font-mono text-[11px]">Mic level: {audioLevel}%</span>
             </div>
           </div>
 
@@ -594,15 +607,15 @@ function LiveInterviewContent() {
                   {isRecording ? "Recording audio..." : "Audio capture idle"}
                 </span>
                 <span className="text-[11px] font-mono text-muted-foreground">
-                  {rtc.micEnabled ? "Mic active" : "Mic muted"}
+                  {micEnabled ? "Mic active" : "Mic muted"}
                 </span>
               </div>
 
               <div className="flex items-center justify-center gap-1.5 h-10">
                 {Array.from({ length: WAVE_BARS }).map((_, idx) => {
                   const activeHeight =
-                    rtc.status === "ready" || rtc.status === "peer-connected"
-                      ? Math.max(20, Math.min(100, rtc.audioLevel + (idx % 4) * 12))
+                    rtcStatus === "ready" || rtcStatus === "peer-connected"
+                      ? Math.max(20, Math.min(100, audioLevel + (idx % 4) * 12))
                       : 65;
                   return (
                     <span
@@ -632,16 +645,16 @@ function LiveInterviewContent() {
                 type="button"
                 variant="outline"
                 size="sm"
-                onClick={rtc.toggleCamera}
+                onClick={toggleCamera}
                 leftIcon={
-                  rtc.cameraEnabled ? (
+                  cameraEnabled ? (
                     <Video className="h-4 w-4 text-primary-text" />
                   ) : (
                     <VideoOff className="h-4 w-4 text-error" />
                   )
                 }
               >
-                {rtc.cameraEnabled ? "Cam On" : "Cam Off"}
+                {cameraEnabled ? "Cam On" : "Cam Off"}
               </Button>
 
               <Button
@@ -649,21 +662,21 @@ function LiveInterviewContent() {
                 variant="outline"
                 size="sm"
                 onClick={() => {
-                  rtc.toggleMic();
+                  toggleMic();
                   if (isRecording) {
                     setIsRecording(false);
                     setAiState("ready");
                   }
                 }}
                 leftIcon={
-                  rtc.micEnabled ? (
+                  micEnabled ? (
                     <Mic className="h-4 w-4 text-primary-text" />
                   ) : (
                     <MicOff className="h-4 w-4 text-error" />
                   )
                 }
               >
-                {rtc.micEnabled ? "Mic On" : "Mic Muted"}
+                {micEnabled ? "Mic On" : "Mic Muted"}
               </Button>
 
               <Button

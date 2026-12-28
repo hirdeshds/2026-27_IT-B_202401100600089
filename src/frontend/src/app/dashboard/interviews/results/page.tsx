@@ -46,18 +46,29 @@ function InterviewResultsContent() {
 
   useEffect(() => {
     if (!id) {
-      setLoading(false);
-      setError("No interview session ID provided.");
+      queueMicrotask(() => {
+        setLoading(false);
+        setError("No interview session ID provided.");
+      });
       return;
     }
-    setLoading(true);
+    let active = true;
     apiRequest<InterviewReport>(`/api/interviews/${id}`)
       .then((res) => {
-        setRecord(res);
-        setExpandedQ(res.questions?.[0]?.id || null);
+        if (active) {
+          setRecord(res);
+          setExpandedQ(res.questions?.[0]?.id || null);
+        }
       })
-      .catch((err) => setError(err instanceof Error ? err.message : "Report not found."))
-      .finally(() => setLoading(false));
+      .catch((err) => {
+        if (active) setError(err instanceof Error ? err.message : "Report not found.");
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
   }, [id]);
 
   if (loading) {
