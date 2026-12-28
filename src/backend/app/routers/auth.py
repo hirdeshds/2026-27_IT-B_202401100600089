@@ -80,6 +80,7 @@ async def signup(payload: SignUpRequest):
         "name": payload.name.strip(),
         "email": payload.email.lower(),
         "password_hash": hash_password(payload.password),
+        "token_version": 0,
         "target_role": "Software Engineer",
         "settings": {
             "ai_pace": "Balanced",
@@ -92,7 +93,7 @@ async def signup(payload: SignUpRequest):
     }
     res = await db.users.insert_one(doc)
     user_id = str(res.inserted_id)
-    token = create_access_token(user_id)
+    token = create_access_token(user_id, token_version=0)
     return {
         "access_token": token,
         "token_type": "bearer",
@@ -133,7 +134,7 @@ async def login(payload: LoginRequest):
         )
         deletion_cancelled = True
 
-    token = create_access_token(user_id)
+    token = create_access_token(user_id, token_version=user.get("token_version", 0))
     return {
         "access_token": token,
         "token_type": "bearer",
@@ -147,15 +148,16 @@ async def login(payload: LoginRequest):
     }
 
 
-@router.post("/forgot-password", dependencies=[Depends(rate_limit(5, 60))])
+@router.post("/forgot-password", dependencies=[Depends(rate_limit(5, 60, scope="ip", fail_closed=True))])
 async def forgot_password(payload: ForgotPasswordRequest):
+    consistent_msg = {
+        "message": "If an account exists for that email, password reset instructions have been sent."
+    }
     db = get_db()
     email = payload.email.lower()
     user = await db.users.find_one({"email": email})
     if not user:
-        return {
-            "message": f"If an account exists for {payload.email}, password reset instructions have been sent."
-        }
+        return consistent_msg
 
     token = secrets.token_urlsafe(32)
     await cache_set_json(
@@ -166,14 +168,16 @@ async def forgot_password(payload: ForgotPasswordRequest):
 
     settings = get_settings()
     reset_url = f"{settings.FRONTEND_URL.rstrip('/')}/reset-password?token={token}"
-    await asyncio.to_thread(_send_reset_email, email, reset_url)
+    try:
+        await asyncio.to_thread(_send_reset_email, email, reset_url)
+    except HTTPException:
+        # Keep response consistent even if mail delivery fails
+        pass
 
-    return {
-        "message": f"Password reset link sent to {email}."
-    }
+    return consistent_msg
 
 
-@router.post("/reset-password")
+@router.post("/reset-password", dependencies=[Depends(rate_limit(5, 60, scope="ip", fail_closed=True))])
 async def reset_password(payload: ResetPasswordRequest):
     cache_key = f"pwd_reset:{payload.token}"
     data = await cache_get_json(cache_key)
@@ -183,12 +187,15 @@ async def reset_password(payload: ResetPasswordRequest):
             detail="Reset link is invalid or has expired.",
         )
 
+    await get_redis().delete(cache_key)
     db = get_db()
     await db.users.update_one(
         {"_id": ObjectId(data["user_id"])},
-        {"$set": {"password_hash": hash_password(payload.new_password)}},
+        {
+            "$set": {"password_hash": hash_password(payload.new_password)},
+            "$inc": {"token_version": 1},
+        },
     )
-    await get_redis().delete(cache_key)
     return {"message": "Password updated successfully. You can now sign in."}
 
 

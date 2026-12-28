@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { apiRequest } from "@/lib/api";
+import { apiRequest, getAuthToken } from "@/lib/api";
 
 export type WebRTCStatus =
   | "idle"
@@ -95,11 +95,21 @@ export function useWebRTC(sessionId: string | null) {
         }
       };
 
+      const token = getAuthToken();
+      if (!token || sessionId === "demo-preview") {
+        setStatus("ready");
+        return;
+      }
+
       const apiBase =
         process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, "") || "http://localhost:8000";
       const wsBase = apiBase.replace(/^http/, "ws");
       const ws = new WebSocket(`${wsBase}/ws/webrtc/${sessionId}`);
       wsRef.current = ws;
+
+      ws.onopen = () => {
+        ws.send(JSON.stringify({ type: "auth", token }));
+      };
 
       pc.onicecandidate = (e) => {
         if (e.candidate && ws.readyState === WebSocket.OPEN) {
