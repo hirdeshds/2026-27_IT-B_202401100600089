@@ -125,7 +125,7 @@ export default function InterviewSetupPage() {
           Configure Mock Interview
         </h1>
         <p className="mt-1 text-sm text-muted-foreground">
-          Customize your session parameters for Cohere AI question generation and scoring.
+          Customize your session parameters for AI question generation and scoring.
         </p>
       </div>
 
@@ -285,7 +285,7 @@ export default function InterviewSetupPage() {
             <div>
               <p className="text-sm font-medium">Resume-based personalization</p>
               <p className="text-xs text-muted-foreground">
-                Tailor questions to your latest analyzed resume stored in MongoDB
+                Tailor questions to your latest analyzed resume
               </p>
             </div>
           </div>

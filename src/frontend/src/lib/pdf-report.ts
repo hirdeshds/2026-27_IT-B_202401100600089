@@ -84,7 +84,7 @@ export function generateInterviewReportPdf(
 
   // 2. AI Feedback
   if (options.includeAiFeedback && record.ai_feedback) {
-    addHeading("2. AI Feedback (Cohere LLM Evaluation)");
+    addHeading("2. AI Feedback & Evaluation");
     addParagraph("Overall Assessment:", 10, true);
     addParagraph(record.ai_feedback.overall_assessment, 10);
 

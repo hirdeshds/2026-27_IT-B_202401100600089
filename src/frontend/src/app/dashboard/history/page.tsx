@@ -305,7 +305,7 @@ export default function InterviewHistoryPage() {
         onClose={() => setDeleteId(null)}
         onConfirm={handleDelete}
         title="Delete interview session?"
-        description="This will permanently remove the session from MongoDB."
+        description="This will permanently remove this interview session from your history."
         confirmLabel="Delete"
         variant="danger"
       />
