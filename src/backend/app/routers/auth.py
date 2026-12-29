@@ -1,9 +1,12 @@
 import asyncio
 from datetime import datetime, timezone
 from email.message import EmailMessage
+import json
 import logging
 import secrets
 import smtplib
+import urllib.error
+import urllib.request
 from bson import ObjectId
 from fastapi import APIRouter, Depends, HTTPException, status
 
@@ -31,25 +34,92 @@ router = APIRouter(prefix="/api/auth", tags=["Authentication"])
 logger = logging.getLogger("interviewai.auth")
 
 
+def _send_via_https_api(url: str, headers: dict[str, str], payload: dict) -> None:
+    data = json.dumps(payload).encode("utf-8")
+    req = urllib.request.Request(url, data=data, headers=headers, method="POST")
+    with urllib.request.urlopen(req, timeout=10) as resp:
+        if resp.status >= 400:
+            raise RuntimeError(f"Email API returned HTTP {resp.status}")
+
+
 def _send_reset_email(to_email: str, reset_url: str) -> None:
     settings = get_settings()
+    subject = "Reset your InterviewAI password"
+    body_text = (
+        f"Hello,\n\n"
+        f"Use the link below to reset your InterviewAI password (valid for 15 minutes):\n\n"
+        f"{reset_url}\n\n"
+        f"If you did not request this, you can safely ignore this email.\n"
+    )
+    from_addr = settings.EMAIL_FROM or settings.SMTP_FROM_EMAIL or settings.SMTP_USER
+
+    # 1. Prefer HTTPS email APIs (works on Render free tier where outbound SMTP ports 25/465/587 are blocked)
+    if settings.RESEND_API_KEY:
+        sender = from_addr or "InterviewAI <onboarding@resend.dev>"
+        try:
+            _send_via_https_api(
+                "https://api.resend.com/emails",
+                {
+                    "Authorization": f"Bearer {settings.RESEND_API_KEY}",
+                    "Content-Type": "application/json",
+                },
+                {
+                    "from": sender,
+                    "to": [to_email],
+                    "subject": subject,
+                    "text": body_text,
+                },
+            )
+            return
+        except Exception as exc:
+            logger.exception("Resend email delivery failed: %s", exc)
+            raise HTTPException(
+                status_code=502,
+                detail="We couldn't send the reset email right now. Please try again shortly.",
+            ) from exc
+
+    if settings.BREVO_API_KEY:
+        if not from_addr:
+            logger.error("EMAIL_FROM or SMTP_FROM_EMAIL is required when using BREVO_API_KEY")
+            raise HTTPException(
+                status_code=503,
+                detail="Email delivery is temporarily unavailable. Please try again later.",
+            )
+        try:
+            _send_via_https_api(
+                "https://api.brevo.com/v3/smtp/email",
+                {
+                    "api-key": settings.BREVO_API_KEY,
+                    "Content-Type": "application/json",
+                },
+                {
+                    "sender": {"name": "InterviewAI", "email": from_addr},
+                    "to": [{"email": to_email}],
+                    "subject": subject,
+                    "textContent": body_text,
+                },
+            )
+            return
+        except Exception as exc:
+            logger.exception("Brevo email delivery failed: %s", exc)
+            raise HTTPException(
+                status_code=502,
+                detail="We couldn't send the reset email right now. Please try again shortly.",
+            ) from exc
+
+    # 2. Fallback to SMTP (local dev or non-blocked hosts)
     if not settings.SMTP_HOST or not settings.SMTP_USER or not settings.SMTP_PASSWORD:
-        logger.error("SMTP is not configured in src/backend/.env")
+        logger.error("Neither RESEND_API_KEY/BREVO_API_KEY nor SMTP is configured")
         raise HTTPException(
             status_code=503,
             detail="Email delivery is temporarily unavailable. Please try again later.",
         )
 
     msg = EmailMessage()
-    msg["Subject"] = "Reset your InterviewAI password"
-    msg["From"] = settings.SMTP_FROM_EMAIL or settings.SMTP_USER
+    msg["Subject"] = subject
+    msg["From"] = from_addr
     msg["To"] = to_email
-    msg.set_content(
-        f"Hello,\n\n"
-        f"Use the link below to reset your InterviewAI password (valid for 15 minutes):\n\n"
-        f"{reset_url}\n\n"
-        f"If you did not request this, you can safely ignore this email.\n"
-    )
+    msg.set_content(body_text)
 
     try:
         if settings.SMTP_PORT == 465:

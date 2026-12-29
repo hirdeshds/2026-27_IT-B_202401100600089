@@ -174,7 +174,7 @@ function InterviewResultsContent() {
               <Sparkles className="h-4 w-4 text-primary-text" />
               <h2 className="text-base font-semibold">AI Feedback</h2>
             </div>
-            <Badge variant="indigo">Cohere AI Assessment</Badge>
+            <Badge variant="indigo">AI Assessment</Badge>
           </div>
 
           <div>

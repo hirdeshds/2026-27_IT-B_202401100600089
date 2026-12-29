@@ -5,7 +5,7 @@ import re
 request_id_ctx: ContextVar[str] = ContextVar("request_id", default="-")
 
 _SENSITIVE_PATTERN = re.compile(
-    r"(password|token|authorization|cohere_api_key|secret|smtp_password)\s*[=:]\s*\S+",
+    r"(password|token|authorization|cohere_api_key|resend_api_key|brevo_api_key|secret|smtp_password)\s*[=:]\s*\S+",
     re.IGNORECASE,
 )
 

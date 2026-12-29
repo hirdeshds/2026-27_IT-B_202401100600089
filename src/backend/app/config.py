@@ -36,6 +36,9 @@ class Settings(BaseSettings):
 
     # --- Email / SMTP (Password Reset) ---
     FRONTEND_URL: str = "http://localhost:3000"
+    RESEND_API_KEY: str = ""
+    BREVO_API_KEY: str = ""
+    EMAIL_FROM: str = ""
     SMTP_HOST: str = ""
     SMTP_PORT: int = 587
     SMTP_USER: str = ""
