@@ -11,6 +11,16 @@ class GeneratedQuestionItem(BaseModel):
     topic: str = Field(default="General", min_length=1, max_length=80)
 
 
+class AdaptiveFollowupOutput(BaseModel):
+    question: str = Field(min_length=5, max_length=1000)
+    topic: str = Field(default="General", min_length=1, max_length=80)
+    next_question_reason: str = Field(default="")
+    difficulty_adjustment: Literal["decrease", "maintain", "increase"] = "maintain"
+    missing_concepts: list[str] = Field(default_factory=list)
+    strengths: list[str] = Field(default_factory=list)
+    weaknesses: list[str] = Field(default_factory=list)
+
+
 class AnswerEvaluationOutput(BaseModel):
     score: int = Field(ge=0, le=100)
     technical: int = Field(ge=0, le=100)

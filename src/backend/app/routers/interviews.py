@@ -99,6 +99,7 @@ async def start_interview(
         "role": payload.role,
         "experience_level": payload.experience_level,
         "difficulty": payload.difficulty,
+        "resume_context_summary": "\n".join(resume_context_chunks or [])[:1500],
         "duration_minutes": payload.duration_minutes,
         "status": InterviewStatus.CREATED.value,
         "questions": [],
@@ -289,6 +290,73 @@ async def submit_answer(
         if idem_key:
             answer_record["idempotency_key"] = idem_key
 
+        next_idx = payload.question_index + 1
+        now_utc = datetime.now(timezone.utc)
+        answer_record["answered_at"] = now_utc.isoformat()
+        answer_record["difficulty"] = session.get("difficulty", "Medium")
+        set_updates: dict = {"updated_at": now_utc}
+
+        if next_idx < len(questions):
+            next_q = dict(questions[next_idx])
+            prior_questions = [
+                str(q.get("question", ""))
+                for q in questions[: next_idx]
+                if q.get("question")
+            ]
+            qa_history = [
+                {
+                    "question": a.get("question", ""),
+                    "answer": a.get("candidate_answer", "")[:500],
+                    "score": a.get("score", 0),
+                }
+                for a in session.get("answers", [])
+            ]
+            current_diff = str(session.get("difficulty", "Medium"))
+            try:
+                followup = await engine.generate_followup_question(
+                    role=session.get("role", "Software Engineer"),
+                    category=session.get("category", "Technical"),
+                    experience_level=session.get("experience_level", "Intermediate"),
+                    difficulty=current_diff,
+                    previous_question=q_item["question"],
+                    previous_topic=q_item["topic"],
+                    previous_answer=payload.answer_text,
+                    previous_score=int(ai_eval.get("score", 70)),
+                    previous_questions=prior_questions,
+                    previous_qa_history=qa_history,
+                    resume_context=session.get("resume_context_summary") or None,
+                )
+                if isinstance(followup, dict) and isinstance(followup.get("question"), str):
+                    candidate_q = followup["question"].strip()
+                    if candidate_q.lower() not in {p.strip().lower() for p in prior_questions}:
+                        next_q["question"] = candidate_q
+                    if isinstance(followup.get("topic"), str) and followup["topic"].strip():
+                        next_q["topic"] = followup["topic"].strip()
+
+                    adj = followup.get("difficulty_adjustment", "maintain")
+                    diff_ladder = ["Easy", "Medium", "Hard"]
+                    cur_pos = diff_ladder.index(current_diff) if current_diff in diff_ladder else 1
+                    if adj == "increase" and cur_pos < 2:
+                        current_diff = diff_ladder[cur_pos + 1]
+                    elif adj == "decrease" and cur_pos > 0:
+                        current_diff = diff_ladder[cur_pos - 1]
+                    next_q["difficulty"] = current_diff
+                    set_updates["difficulty"] = current_diff
+                    set_updates[f"questions.{next_idx}"] = next_q
+
+                    answer_record["next_question_reason"] = followup.get("next_question_reason", "")
+                    answer_record["difficulty_adjustment"] = adj
+                    answer_record["missing_concepts"] = followup.get("missing_concepts", [])
+                    answer_record["strengths"] = followup.get("strengths", [])
+                    answer_record["weaknesses"] = followup.get("weaknesses", [])
+            except Exception as followup_err:
+                logger.warning(
+                    "Adaptive follow-up generation fell back to planned question session=%s err=%s",
+                    session_id,
+                    type(followup_err).__name__,
+                )
+            answer_record["next_question"] = next_q
+
         # Atomic conditional update prevents concurrent duplicate writes
         cond_filter: dict = {
             "_id": oid,
@@ -301,7 +369,7 @@ async def submit_answer(
 
         upd = await db.interviews.update_one(
             cond_filter,
-            {"$push": {"answers": answer_record}, "$set": {"updated_at": datetime.now(timezone.utc)}},
+            {"$push": {"answers": answer_record}, "$set": set_updates},
         )
         if upd.modified_count == 0:
             raise HTTPException(
