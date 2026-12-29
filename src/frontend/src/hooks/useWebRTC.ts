@@ -16,9 +16,11 @@ export function useWebRTC(sessionId: string | null) {
   const streamRef = useRef<MediaStream | null>(null);
   const pcRef = useRef<RTCPeerConnection | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
+  const pendingCandidatesRef = useRef<RTCIceCandidateInit[]>([]);
   const audioCtxRef = useRef<AudioContext | null>(null);
   const analyserRef = useRef<AnalyserNode | null>(null);
   const rafRef = useRef<number | null>(null);
+  const startingRef = useRef(false);
 
   const [status, setStatus] = useState<WebRTCStatus>("idle");
   const [error, setError] = useState<string | null>(null);
@@ -28,49 +30,114 @@ export function useWebRTC(sessionId: string | null) {
   const [audioLevel, setAudioLevel] = useState(0);
 
   const stopMedia = useCallback(() => {
-    if (rafRef.current) cancelAnimationFrame(rafRef.current);
-    streamRef.current?.getTracks().forEach((t) => t.stop());
-    streamRef.current = null;
-    pcRef.current?.close();
-    pcRef.current = null;
-    wsRef.current?.close();
-    wsRef.current = null;
-    audioCtxRef.current?.close().catch(() => {});
-    audioCtxRef.current = null;
+    startingRef.current = false;
+    pendingCandidatesRef.current = [];
+
+    if (rafRef.current !== null) {
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+    analyserRef.current = null;
+
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((t) => {
+        try {
+          t.stop();
+        } catch {
+          // Ignore track stop errors
+        }
+      });
+      streamRef.current = null;
+    }
+
+    if (localVideoRef.current) {
+      localVideoRef.current.srcObject = null;
+    }
+    if (remoteVideoRef.current) {
+      remoteVideoRef.current.srcObject = null;
+    }
+
+    if (pcRef.current) {
+      try {
+        pcRef.current.close();
+      } catch {
+        // Ignore close errors
+      }
+      pcRef.current = null;
+    }
+
+    if (wsRef.current) {
+      try {
+        wsRef.current.close();
+      } catch {
+        // Ignore ws close errors
+      }
+      wsRef.current = null;
+    }
+
+    if (audioCtxRef.current) {
+      audioCtxRef.current.close().catch(() => {});
+      audioCtxRef.current = null;
+    }
+
+    setHasRemotePeer(false);
+    setAudioLevel(0);
+    setStatus("idle");
   }, []);
 
   const startCall = useCallback(async () => {
-    if (!sessionId) return;
+    if (!sessionId || startingRef.current || pcRef.current) return;
+    if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
+      setStatus("error");
+      setError("Your browser does not support WebRTC camera and microphone access.");
+      return;
+    }
+
+    startingRef.current = true;
     setStatus("requesting-media");
     setError(null);
 
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
-        video: true,
-        audio: true,
+        video: { facingMode: "user", width: { ideal: 1280 }, height: { ideal: 720 } },
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
       });
       streamRef.current = stream;
+      setCameraEnabled(true);
+      setMicEnabled(true);
+
       if (localVideoRef.current) {
         localVideoRef.current.srcObject = stream;
       }
 
       // Real-time audio level meter via Web Audio API
-      const audioCtx = new AudioContext();
-      audioCtxRef.current = audioCtx;
-      const source = audioCtx.createMediaStreamSource(stream);
-      const analyser = audioCtx.createAnalyser();
-      analyser.fftSize = 64;
-      source.connect(analyser);
-      analyserRef.current = analyser;
-      const data = new Uint8Array(analyser.frequencyBinCount);
-      const tick = () => {
-        if (!analyserRef.current) return;
-        analyserRef.current.getByteFrequencyData(data);
-        const avg = data.reduce((a, b) => a + b, 0) / Math.max(1, data.length);
-        setAudioLevel(Math.min(100, Math.round((avg / 128) * 100)));
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (AudioCtx) {
+        const audioCtx = new AudioCtx();
+        audioCtxRef.current = audioCtx;
+        const source = audioCtx.createMediaStreamSource(stream);
+        const analyser = audioCtx.createAnalyser();
+        analyser.fftSize = 64;
+        source.connect(analyser);
+        analyserRef.current = analyser;
+        const data = new Uint8Array(analyser.frequencyBinCount);
+        const tick = () => {
+          if (!analyserRef.current) return;
+          analyserRef.current.getByteFrequencyData(data);
+          let sum = 0;
+          for (let i = 0; i < data.length; i++) sum += data[i];
+          const avg = sum / Math.max(1, data.length);
+          setAudioLevel(Math.min(100, Math.round((avg / 128) * 100)));
+          rafRef.current = requestAnimationFrame(tick);
+        };
         rafRef.current = requestAnimationFrame(tick);
-      };
-      tick();
+      }
 
       // Fetch ICE servers from FastAPI backend
       let iceServers: RTCIceServer[] = [{ urls: "stun:stun.l.google.com:19302" }];
@@ -95,8 +162,18 @@ export function useWebRTC(sessionId: string | null) {
         }
       };
 
+      pc.onconnectionstatechange = () => {
+        if (pc.connectionState === "connected") {
+          setStatus("peer-connected");
+        } else if (pc.connectionState === "disconnected" || pc.connectionState === "failed") {
+          setHasRemotePeer(false);
+          if (streamRef.current) setStatus("ready");
+        }
+      };
+
       const token = getAuthToken();
       if (!token || sessionId === "demo-preview") {
+        startingRef.current = false;
         setStatus("ready");
         return;
       }
@@ -106,6 +183,15 @@ export function useWebRTC(sessionId: string | null) {
       const wsBase = apiBase.replace(/^http/, "ws");
       const ws = new WebSocket(`${wsBase}/ws/webrtc/${sessionId}`);
       wsRef.current = ws;
+
+      const flushPendingCandidates = async () => {
+        while (pendingCandidatesRef.current.length > 0) {
+          const cand = pendingCandidatesRef.current.shift();
+          if (cand && pc.signalingState !== "closed") {
+            await pc.addIceCandidate(new RTCIceCandidate(cand)).catch(() => {});
+          }
+        }
+      };
 
       ws.onopen = () => {
         ws.send(JSON.stringify({ type: "auth", token }));
@@ -118,28 +204,48 @@ export function useWebRTC(sessionId: string | null) {
       };
 
       ws.onmessage = async (event) => {
-        const msg = JSON.parse(event.data);
-        if (msg.type === "peer-joined") {
-          const offer = await pc.createOffer();
-          await pc.setLocalDescription(offer);
-          ws.send(JSON.stringify({ type: "offer", sdp: offer }));
-        } else if (msg.type === "offer") {
-          await pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
-          const answer = await pc.createAnswer();
-          await pc.setLocalDescription(answer);
-          ws.send(JSON.stringify({ type: "answer", sdp: answer }));
-        } else if (msg.type === "answer") {
-          await pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
-        } else if (msg.type === "ice-candidate" && msg.candidate) {
-          await pc.addIceCandidate(new RTCIceCandidate(msg.candidate));
-        } else if (msg.type === "peer-left") {
-          setHasRemotePeer(false);
-          setStatus("ready");
+        if (pc.signalingState === "closed") return;
+        try {
+          const msg = JSON.parse(event.data);
+          if (msg.type === "peer-joined") {
+            if (pc.signalingState !== "stable") return;
+            const offer = await pc.createOffer();
+            await pc.setLocalDescription(offer);
+            ws.send(JSON.stringify({ type: "offer", sdp: offer }));
+          } else if (msg.type === "offer") {
+            if (pc.signalingState !== "stable") return;
+            await pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
+            await flushPendingCandidates();
+            const answer = await pc.createAnswer();
+            await pc.setLocalDescription(answer);
+            ws.send(JSON.stringify({ type: "answer", sdp: answer }));
+          } else if (msg.type === "answer") {
+            if (pc.signalingState !== "have-local-offer") return;
+            await pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
+            await flushPendingCandidates();
+          } else if (msg.type === "ice-candidate" && msg.candidate) {
+            if (pc.remoteDescription) {
+              await pc.addIceCandidate(new RTCIceCandidate(msg.candidate));
+            } else {
+              pendingCandidatesRef.current.push(msg.candidate);
+            }
+          } else if (msg.type === "peer-left") {
+            setHasRemotePeer(false);
+            setStatus("ready");
+          }
+        } catch {
+          // Ignore stale or out-of-order signaling frames
         }
       };
 
+      ws.onerror = () => {
+        // Local media remains active even if peer signaling is unreachable
+      };
+
+      startingRef.current = false;
       setStatus("ready");
     } catch (err) {
+      startingRef.current = false;
       setStatus("error");
       const name = err instanceof Error ? err.name : "";
       if (name === "NotAllowedError" || name === "PermissionDeniedError") {
@@ -158,21 +264,21 @@ export function useWebRTC(sessionId: string | null) {
     };
   }, [stopMedia]);
 
-  const toggleCamera = () => {
+  const toggleCamera = useCallback(() => {
     const next = !cameraEnabled;
     streamRef.current?.getVideoTracks().forEach((t) => {
       t.enabled = next;
     });
     setCameraEnabled(next);
-  };
+  }, [cameraEnabled]);
 
-  const toggleMic = () => {
+  const toggleMic = useCallback(() => {
     const next = !micEnabled;
     streamRef.current?.getAudioTracks().forEach((t) => {
       t.enabled = next;
     });
     setMicEnabled(next);
-  };
+  }, [micEnabled]);
 
   const attachLocalVideo = useCallback((el: HTMLVideoElement | null) => {
     localVideoRef.current = el;

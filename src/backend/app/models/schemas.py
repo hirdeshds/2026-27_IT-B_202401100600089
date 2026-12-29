@@ -58,16 +58,3 @@ class SettingsUpdateRequest(BaseModel):
 
 class DeleteAccountRequest(BaseModel):
     password: str = Field(min_length=1)
-
-
-class LiveKitTokenRequest(BaseModel):
-    session_id: str = Field(min_length=8, max_length=64)
-
-
-class LiveKitTokenResponse(BaseModel):
-    url: str
-    token: str
-    room_name: str
-    identity: str
-    expires_at: str
-    ttl_seconds: int

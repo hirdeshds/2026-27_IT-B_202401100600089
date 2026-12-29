@@ -1,6 +1,8 @@
 import json
 from typing import Any
 import redis.asyncio as aioredis
+from redis.asyncio.retry import Retry
+from redis.backoff import ExponentialBackoff
 from app.config import get_settings
 
 _redis: aioredis.Redis | None = None
@@ -14,6 +16,10 @@ async def connect_redis() -> None:
         decode_responses=True,
         max_connections=100,
         health_check_interval=30,
+        socket_connect_timeout=5,
+        socket_timeout=5,
+        retry_on_timeout=True,
+        retry=Retry(ExponentialBackoff(cap=1.0, base=0.1), 2),
     )
     await _redis.ping()
 

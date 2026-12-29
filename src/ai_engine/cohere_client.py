@@ -9,6 +9,7 @@ from pydantic import BaseModel
 
 from .json_recovery import AIOutputValidationError, parse_and_recover_json, validate_model_output
 from .schemas import (
+    AdaptiveFollowupOutput,
     AIUsageTelemetry,
     AnswerEvaluationOutput,
     GeneratedQuestionItem,
@@ -242,6 +243,68 @@ class CohereInterviewEngine:
                 "answer": answer,
             },
             schema_cls=AnswerEvaluationOutput,
+        )
+        return result.model_dump()
+
+    async def generate_followup_question(
+        self,
+        *,
+        role: str,
+        category: str,
+        experience_level: str,
+        difficulty: str,
+        previous_question: str,
+        previous_topic: str,
+        previous_answer: str,
+        previous_score: int = 70,
+        previous_questions: list[str] | None = None,
+        previous_qa_history: list[dict[str, Any]] | None = None,
+        resume_context: str | None = None,
+    ) -> dict[str, Any]:
+        prior_q_block = "\n".join(f"- {q}" for q in (previous_questions or [])) or "None"
+        history_block = (
+            json.dumps(previous_qa_history[-5:])[:2000]
+            if previous_qa_history
+            else "[]"
+        )
+        resume_block = (resume_context or "")[:1200] or "No resume context."
+
+        result = await self._invoke_structured(
+            operation="generate_followup_question",
+            system_prompt=(
+                "You are a senior interviewer conducting a real-time adaptive interview. "
+                "Analyze the candidate's latest answer in context:\n"
+                "- If weak (<60): ask a simpler clarification question on the missing concept without changing topics.\n"
+                "- If strong (>=80): ask a deeper technical follow-up and set difficulty_adjustment='increase'.\n"
+                "- If irrelevant/incomplete: politely redirect to the original topic.\n"
+                "- NEVER repeat any question from Prior Questions.\n"
+                "Return ONLY valid JSON with keys: 'question' (string), 'topic' (2-4 words), "
+                "'next_question_reason' (string), 'difficulty_adjustment' ('decrease'|'maintain'|'increase'), "
+                "'missing_concepts' (array of strings), 'strengths' (array of strings), 'weaknesses' (array of strings)."
+            ),
+            user_prompt=(
+                "Role: {role}\nCategory: {category}\nExperience: {experience_level}\n"
+                "Current Difficulty: {difficulty}\nLatest Score: {previous_score}/100\n"
+                "Previous Topic: {previous_topic}\nPrevious Question: {previous_question}\n"
+                "Candidate Answer: {previous_answer}\n\n"
+                "Prior Questions (DO NOT REPEAT):\n{prior_q_block}\n\n"
+                "Recent Q&A History:\n{history_block}\n\n"
+                "Resume Context:\n{resume_block}"
+            ),
+            variables={
+                "role": role,
+                "category": category,
+                "experience_level": experience_level,
+                "difficulty": difficulty,
+                "previous_score": previous_score,
+                "previous_topic": previous_topic,
+                "previous_question": previous_question,
+                "previous_answer": previous_answer[:3000],
+                "prior_q_block": prior_q_block[:1500],
+                "history_block": history_block,
+                "resume_block": resume_block,
+            },
+            schema_cls=AdaptiveFollowupOutput,
         )
         return result.model_dump()
 
