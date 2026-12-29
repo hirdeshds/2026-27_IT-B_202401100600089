@@ -29,8 +29,6 @@ import { ErrorState, Skeleton } from "@/components/ui/States";
 import { useToast } from "@/components/providers/ToastProvider";
 import { apiRequest } from "@/lib/api";
 import { useWebRTC } from "@/hooks/useWebRTC";
-import { useLiveKitAudio } from "@/hooks/useLiveKitAudio";
-import { LiveKitAudioRoom } from "@/components/interview/LiveKitAudioRoom";
 
 type AiState = "ready" | "listening" | "thinking" | "generating";
 
@@ -141,8 +139,6 @@ function LiveInterviewContent() {
     toggleMic,
   } = useWebRTC(sessionId);
 
-  const liveKit = useLiveKitAudio(sessionId, isDemo);
-
   useEffect(() => {
     const init = async () => {
       if (isDemo) {
@@ -234,7 +230,6 @@ function LiveInterviewContent() {
       }
     } else {
       stopMedia();
-      void liveKit.disconnect();
       setDemoFinished(true);
     }
   };
@@ -287,7 +282,6 @@ function LiveInterviewContent() {
         setAiState("ready");
       } else {
         stopMedia();
-        void liveKit.disconnect();
         await apiRequest(`/api/interviews/${sessionId}/complete`, {
           method: "POST",
         });
@@ -310,7 +304,6 @@ function LiveInterviewContent() {
 
   const handleEndEarly = async () => {
     stopMedia();
-    void liveKit.disconnect();
     if (isDemo) {
       router.push("/");
       return;
@@ -620,14 +613,10 @@ function LiveInterviewContent() {
 
               <div className="flex items-center justify-center gap-1.5 h-10">
                 {Array.from({ length: WAVE_BARS }).map((_, idx) => {
-                  const effectiveLevel = Math.max(audioLevel, liveKit.audioLevel);
-                  const isAudioLive =
-                    rtcStatus === "ready" ||
-                    rtcStatus === "peer-connected" ||
-                    liveKit.status === "connected";
-                  const activeHeight = isAudioLive
-                    ? Math.max(20, Math.min(100, effectiveLevel + (idx % 4) * 12))
-                    : 65;
+                  const activeHeight =
+                    rtcStatus === "ready" || rtcStatus === "peer-connected"
+                      ? Math.max(20, Math.min(100, audioLevel + (idx % 4) * 12))
+                      : 65;
                   return (
                     <span
                       key={idx}
@@ -644,26 +633,6 @@ function LiveInterviewContent() {
             </div>
           </div>
         </div>
-
-        <LiveKitAudioRoom
-          room={liveKit.room}
-          status={liveKit.status}
-          micEnabled={liveKit.micEnabled}
-          micPermission={liveKit.micPermission}
-          audioLevel={liveKit.audioLevel}
-          roomName={liveKit.roomName}
-          error={liveKit.error}
-          isDemo={isDemo}
-          onConnect={() => {
-            void liveKit.connect();
-          }}
-          onToggleMic={() => {
-            void liveKit.toggleMic();
-          }}
-          onDisconnect={() => {
-            void liveKit.disconnect();
-          }}
-        />
 
         <div
           className={`rounded-2xl border bg-surface p-5 sm:p-6 space-y-4 transition-all ${
