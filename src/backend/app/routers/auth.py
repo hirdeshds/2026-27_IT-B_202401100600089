@@ -36,10 +36,19 @@ logger = logging.getLogger("interviewai.auth")
 
 def _send_via_https_api(url: str, headers: dict[str, str], payload: dict) -> None:
     data = json.dumps(payload).encode("utf-8")
-    req = urllib.request.Request(url, data=data, headers=headers, method="POST")
-    with urllib.request.urlopen(req, timeout=10) as resp:
-        if resp.status >= 400:
-            raise RuntimeError(f"Email API returned HTTP {resp.status}")
+    merged_headers = {
+        "User-Agent": "InterviewAI/1.0",
+        "Accept": "application/json",
+        **headers,
+    }
+    req = urllib.request.Request(url, data=data, headers=merged_headers, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            if resp.status >= 400:
+                raise RuntimeError(f"Email API returned HTTP {resp.status}")
+    except urllib.error.HTTPError as exc:
+        err_body = exc.read().decode("utf-8", errors="replace")
+        raise RuntimeError(f"Email API HTTP {exc.code}: {err_body}") from exc
 
 
 def _send_reset_email(to_email: str, reset_url: str) -> None:
